@@ -260,6 +260,7 @@ impl AppState {
     /// Show the header busy spinner (ref-counted across concurrent tasks).
     fn busy_begin(&self) {
         self.busy_count.set(self.busy_count.get() + 1);
+        self.busy_spinner.stop();
         self.busy_spinner.start();
         self.busy_overlay.set_visible(true);
     }
