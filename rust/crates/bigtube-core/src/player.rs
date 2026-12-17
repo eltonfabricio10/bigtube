@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::config;
 use crate::process::run_with_timeout;
 use crate::validators::timeouts;
+use serde_json::Value;
 
 const PREVIEW_FORMAT_SELECTOR: &str =
     "18/best[height<=360][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none]/best";
@@ -26,19 +27,63 @@ pub struct StreamSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StreamError {
     AccessBlocked,
+    FormatUnavailable(String),
     ExtractionFailed(String),
 }
 
 fn build_preview_args(common_args: &[String], url: &str) -> Vec<String> {
     let mut args = vec![
+        "--dump-single-json".to_string(),
+        "--skip-download".to_string(),
+        "--no-warnings".to_string(),
         "--no-playlist".to_string(),
         "-f".to_string(),
         PREVIEW_FORMAT_SELECTOR.to_string(),
-        "-g".to_string(),
     ];
     args.extend_from_slice(common_args);
     args.push(url.to_string());
     args
+}
+
+fn parse_preview_json(output: &str) -> Result<StreamUrls, StreamError> {
+    let data: Value = serde_json::from_str(output).map_err(|error| {
+        StreamError::ExtractionFailed(format!("yt-dlp returned invalid JSON: {error}"))
+    })?;
+    let selected = data
+        .get("requested_downloads")
+        .and_then(Value::as_array)
+        .and_then(|downloads| downloads.first())
+        .or_else(|| data.get("url").map(|_| &data))
+        .ok_or_else(|| {
+            StreamError::FormatUnavailable("yt-dlp returned no selected media format".into())
+        })?;
+
+    let url = selected
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .ok_or_else(|| {
+            StreamError::ExtractionFailed("yt-dlp returned no valid stream URL".into())
+        })?;
+    let headers = selected
+        .get("http_headers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| {
+            value
+                .as_str()
+                .map(|value| (name.clone(), value.to_string()))
+        })
+        .collect();
+
+    Ok(StreamUrls {
+        video: StreamSource {
+            url: url.to_string(),
+            headers,
+        },
+        audio: None,
+    })
 }
 
 /// Resolves a single muxed preview stream at the previously stable quality.
@@ -99,6 +144,9 @@ pub fn extract_stream_urls(url: &str) -> Result<StreamUrls, StreamError> {
 
     if code != 0 {
         let safe_stderr = crate::diagnostics::summarize_error_detail(&stderr);
+        if crate::diagnostics::is_format_unavailable_error(&stderr) {
+            return Err(StreamError::FormatUnavailable(safe_stderr));
+        }
         tracing::warn!(
             "preview extraction failed (exit code {code}): {}",
             safe_stderr
@@ -106,28 +154,10 @@ pub fn extract_stream_urls(url: &str) -> Result<StreamUrls, StreamError> {
         return Err(StreamError::ExtractionFailed(safe_stderr));
     }
 
-    let stream_url = stdout.lines().map(str::trim).find(|line| !line.is_empty());
-    match stream_url {
-        Some(url) if url.starts_with("https://") || url.starts_with("http://") => Ok(StreamUrls {
-            video: StreamSource {
-                url: url.to_string(),
-                headers: Vec::new(),
-            },
-            audio: None,
-        }),
-        Some(_) => {
-            tracing::warn!("preview extraction returned a non-HTTP stream URL");
-            Err(StreamError::ExtractionFailed(
-                "yt-dlp returned an invalid stream URL".into(),
-            ))
-        }
-        None => {
-            tracing::warn!("preview extraction succeeded without returning a stream URL");
-            Err(StreamError::ExtractionFailed(
-                "yt-dlp returned no stream URL".into(),
-            ))
-        }
-    }
+    parse_preview_json(&stdout).map_err(|error| {
+        tracing::warn!("preview extraction returned unusable media metadata: {error:?}");
+        error
+    })
 }
 
 #[cfg(test)]
@@ -146,6 +176,9 @@ mod tests {
     fn preview_uses_default_player_client_selection() {
         let args = build_preview_args(&["--cookies".into(), "/tmp/cookies.txt".into()], "url");
         assert!(!args.iter().any(|arg| arg.contains("player_client=")));
+        assert!(args.contains(&"--dump-single-json".to_string()));
+        assert!(args.contains(&"--skip-download".to_string()));
+        assert!(!args.contains(&"-g".to_string()));
         assert!(args
             .windows(2)
             .any(|pair| pair[0] == "-f" && pair[1] == PREVIEW_FORMAT_SELECTOR));
@@ -154,6 +187,45 @@ mod tests {
             "/tmp/cookies.txt".to_string(),
             "url".to_string()
         ]));
+    }
+
+    #[test]
+    fn preview_json_preserves_selected_format_headers() {
+        let output = r#"{
+            "url":"https://video.example/stream",
+            "requested_downloads":[{
+                "format_id":"18",
+                "url":"https://video.example/stream",
+                "http_headers":{
+                    "User-Agent":"yt-dlp test agent",
+                    "Referer":"https://www.youtube.com/"
+                }
+            }]
+        }"#;
+
+        let streams = parse_preview_json(output).unwrap();
+        assert_eq!(streams.video.url, "https://video.example/stream");
+        assert_eq!(
+            streams.video.headers,
+            vec![
+                ("Referer".into(), "https://www.youtube.com/".into()),
+                ("User-Agent".into(), "yt-dlp test agent".into())
+            ]
+        );
+        assert!(streams.audio.is_none());
+    }
+
+    #[test]
+    fn preview_json_rejects_missing_or_invalid_stream_urls() {
+        for output in [r#"{"url":"file:///tmp/video"}"#, "not json"] {
+            assert!(parse_preview_json(output).is_err());
+        }
+        assert_eq!(
+            parse_preview_json(r#"{"requested_downloads":[]}"#),
+            Err(StreamError::FormatUnavailable(
+                "yt-dlp returned no selected media format".into()
+            ))
+        );
     }
 
     #[test]

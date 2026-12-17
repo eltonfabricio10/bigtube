@@ -624,6 +624,9 @@ pub fn build_window(app: &adw::Application) {
         };
         match error {
             bigtube_core::player::StreamError::AccessBlocked => state.notify_bot_block(),
+            bigtube_core::player::StreamError::FormatUnavailable(detail) => {
+                state.notify_diagnostic_error(&tr("Requested format is not available!"), &detail)
+            }
             bigtube_core::player::StreamError::ExtractionFailed(detail) => {
                 let title = if bigtube_core::diagnostics::is_network_error(&detail) {
                     tr("Network Error!")
