@@ -260,17 +260,21 @@ impl AppState {
 
     /// Show the header busy spinner (ref-counted across concurrent tasks).
     fn busy_begin(&self) {
-        if self.busy_count.get() == 0 {
+        let starting = self.busy_count.get() == 0;
+        if starting {
             let mut spinner = self.busy_spinner.borrow_mut();
             spinner.stop();
             self.busy_card.remove(&*spinner);
 
-            let fresh_spinner = widgets::make_spinner(54, [34, 64, 0, 64], true);
+            let fresh_spinner = widgets::make_spinner(54, [34, 64, 0, 64], false);
             self.busy_card.prepend(&fresh_spinner);
             *spinner = fresh_spinner;
         }
         self.busy_count.set(self.busy_count.get() + 1);
         self.busy_overlay.set_visible(true);
+        if starting {
+            self.busy_spinner.borrow().start();
+        }
     }
 
     fn busy_end(&self) {
