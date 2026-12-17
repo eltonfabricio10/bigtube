@@ -1089,6 +1089,10 @@ button:focus:not(:focus-visible) {
 .busy-card spinner {
     color: var(--bigtube-accent);
 }
+/* Keep loading feedback responsive without making the spinner frantic. */
+spinner.bigtube-spinner {
+    animation-duration: 500ms;
+}
 /* Message text follows the theme's window foreground (explicit so a title-*
    style class can't override it). */
 .busy-card label {

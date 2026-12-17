@@ -65,6 +65,7 @@ pub(crate) fn page_header_trailing(
 
 pub(crate) fn make_spinner(size: i32, margins: [i32; 4], spinning: bool) -> gtk::Spinner {
     let spinner = gtk::Spinner::new();
+    spinner.add_css_class("bigtube-spinner");
     spinner.set_size_request(size, size);
     spinner.set_margin_top(margins[0]);
     spinner.set_margin_start(margins[1]);
