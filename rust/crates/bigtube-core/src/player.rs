@@ -29,6 +29,18 @@ pub enum StreamError {
     ExtractionFailed(String),
 }
 
+fn build_preview_args(common_args: &[String], url: &str) -> Vec<String> {
+    let mut args = vec![
+        "--no-playlist".to_string(),
+        "-f".to_string(),
+        PREVIEW_FORMAT_SELECTOR.to_string(),
+        "-g".to_string(),
+    ];
+    args.extend_from_slice(common_args);
+    args.push(url.to_string());
+    args
+}
+
 /// Resolves a single muxed preview stream at the previously stable quality.
 /// Local paths pass through unchanged; failures are returned rather than
 /// attempting to play the original YouTube watch page as if it were media.
@@ -58,16 +70,9 @@ pub fn extract_stream_urls(url: &str) -> Result<StreamUrls, StreamError> {
         StreamError::ExtractionFailed("yt-dlp is unavailable".into())
     })?;
 
-    let mut args = vec![
-        "--extractor-args".to_string(),
-        "youtube:player_client=android,web".to_string(),
-        "--no-playlist".to_string(),
-        "-f".to_string(),
-        PREVIEW_FORMAT_SELECTOR.to_string(),
-        "-g".to_string(),
-    ];
-    args.extend(common);
-    args.push(url.to_string());
+    // Let yt-dlp select its best player clients, matching metadata lookup and
+    // downloads. Forcing Android can return formats without media URLs.
+    let args = build_preview_args(&common, url);
 
     let (code, stdout, stderr) = match run_with_timeout(
         &binary,
@@ -135,6 +140,20 @@ mod tests {
             PREVIEW_FORMAT_SELECTOR,
             "18/best[height<=360][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none]/best"
         );
+    }
+
+    #[test]
+    fn preview_uses_default_player_client_selection() {
+        let args = build_preview_args(&["--cookies".into(), "/tmp/cookies.txt".into()], "url");
+        assert!(!args.iter().any(|arg| arg.contains("player_client=")));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "-f" && pair[1] == PREVIEW_FORMAT_SELECTOR));
+        assert!(args.ends_with(&[
+            "--cookies".to_string(),
+            "/tmp/cookies.txt".to_string(),
+            "url".to_string()
+        ]));
     }
 
     #[test]

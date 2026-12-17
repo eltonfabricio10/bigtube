@@ -49,6 +49,8 @@ pub enum StatusCode {
     /// YouTube "Sign in to confirm you're not a bot" — guide the user to enable
     /// browser cookies in Settings.
     BotBlocked,
+    /// yt-dlp could not find a downloadable media format.
+    FormatUnavailable,
     /// ERR_UNKNOWN
     UnknownError,
 }
@@ -65,6 +67,7 @@ impl StatusCode {
                 | Self::PrivateError
                 | Self::FfmpegError
                 | Self::BotBlocked
+                | Self::FormatUnavailable
                 | Self::UnknownError
         )
     }

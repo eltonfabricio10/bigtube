@@ -77,7 +77,7 @@ pub(crate) fn make_spinner(size: i32, margins: [i32; 4], spinning: bool) -> gtk:
     spinner
 }
 
-/// A centered spinner + label, used as a "loading" stack page.
+/// A centered spinner + label, used as a loading stack page.
 pub(crate) fn loading_page(label: &str) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 12);
     b.set_valign(gtk::Align::Center);

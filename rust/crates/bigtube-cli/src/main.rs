@@ -196,6 +196,7 @@ fn status_label(s: StatusCode) -> &'static str {
         PrivateError => "Private content",
         FfmpegError => "ffmpeg error",
         BotBlocked => "Blocked by YouTube (enable cookies)",
+        FormatUnavailable => "Requested format is not available",
         UnknownError => "Unknown error",
     }
 }

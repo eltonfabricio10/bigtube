@@ -408,6 +408,10 @@ msgstr ""
 msgid "Network Error!"
 msgstr ""
 
+#: rust/crates/bigtube-gui/src/app/format.rs
+msgid "Requested format is not available!"
+msgstr ""
+
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:211
 msgid "Content is DRM Protected!"
 msgstr ""

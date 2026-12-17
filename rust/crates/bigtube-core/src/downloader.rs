@@ -1290,6 +1290,8 @@ pub fn analyze_error(log_lines: &VecDeque<String>) -> StatusCode {
         // the cookies setting. Must be tested before the generic "sign" rule
         // below (this message also contains "sign").
         StatusCode::BotBlocked
+    } else if crate::diagnostics::is_format_unavailable_error(&full) {
+        StatusCode::FormatUnavailable
     } else if full.contains("drm")
         || full.contains("geo")
         || full.contains("sign")
@@ -1416,6 +1418,8 @@ impl VideoDownloader {
                     StatusCode::PrivateError
                 } else if crate::diagnostics::is_youtube_block_error(&raw) {
                     StatusCode::BotBlocked
+                } else if crate::diagnostics::is_format_unavailable_error(&raw) {
+                    StatusCode::FormatUnavailable
                 } else if crate::diagnostics::is_network_error(&raw) {
                     StatusCode::NetworkError
                 } else {
@@ -2479,5 +2483,13 @@ mod tests {
         let mut log2 = VecDeque::new();
         log2.push_back("This is a private video".to_string());
         assert_eq!(analyze_error(&log2), StatusCode::PrivateError);
+    }
+
+    #[test]
+    fn analyze_error_identifies_unavailable_format() {
+        let mut log = VecDeque::new();
+        log.push_back("WARNING: Only images are available for download.".to_string());
+        log.push_back("ERROR: Requested format is not available.".to_string());
+        assert_eq!(analyze_error(&log), StatusCode::FormatUnavailable);
     }
 }

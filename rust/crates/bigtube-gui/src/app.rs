@@ -258,7 +258,7 @@ impl AppState {
         dialog.present();
     }
 
-    /// Show the header busy spinner (ref-counted across concurrent tasks).
+    /// Show the busy spinner (ref-counted across concurrent tasks).
     fn busy_begin(&self) {
         let starting = self.busy_count.get() == 0;
         if starting {

@@ -1085,11 +1085,10 @@ button:focus:not(:focus-visible) {
     border: 1px solid alpha(var(--bigtube-accent), 0.45);
     box-shadow: 0 3px 16px alpha(black, 0.45);
 }
-/* Tint the spinner with the current accent so it matches the theme. */
+/* Tint the native GTK spinner with the active accent color. */
 .busy-card spinner {
     color: var(--bigtube-accent);
 }
-/* Keep loading feedback responsive without making the spinner frantic. */
 spinner.bigtube-spinner {
     animation-duration: 500ms;
 }

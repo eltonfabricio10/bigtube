@@ -117,6 +117,7 @@ pub(crate) fn status_label(s: StatusCode) -> String {
         PrivateError => "Video is Private!",
         FfmpegError => "FFmpeg Error - Missing or incompatible!",
         BotBlocked => "Blocked by YouTube — enable cookies in Settings",
+        FormatUnavailable => "Requested format is not available!",
         UnknownError => "Unknown Error!",
     };
     tr(msgid)

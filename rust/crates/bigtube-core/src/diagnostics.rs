@@ -101,6 +101,16 @@ pub fn is_network_error(input: &str) -> bool {
     .any(|pattern| input.contains(pattern))
 }
 
+pub fn is_format_unavailable_error(input: &str) -> bool {
+    let input = input.to_ascii_lowercase();
+    [
+        "requested format is not available",
+        "only images are available for download",
+    ]
+    .iter()
+    .any(|pattern| input.contains(pattern))
+}
+
 /// Delete a log once it has reached its retention age. Missing files are
 /// already clean; other filesystem failures are returned to the caller.
 pub fn remove_expired_log(path: &Path, now: SystemTime) -> io::Result<bool> {
@@ -173,6 +183,17 @@ mod tests {
         assert!(!is_youtube_block_error("Connection timed out"));
         assert!(is_network_error("Connection timed out"));
         assert!(!is_network_error("Sign in to confirm you're not a bot"));
+    }
+
+    #[test]
+    fn detects_unavailable_media_formats() {
+        assert!(is_format_unavailable_error(
+            "ERROR: Requested format is not available"
+        ));
+        assert!(is_format_unavailable_error(
+            "WARNING: Only images are available for download"
+        ));
+        assert!(!is_format_unavailable_error("Connection timed out"));
     }
 
     #[test]
