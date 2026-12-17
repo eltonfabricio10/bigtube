@@ -39,7 +39,7 @@ fn build_preview_args(common_args: &[String], url: &str) -> Vec<String> {
         "-f".to_string(),
         PREVIEW_FORMAT_SELECTOR.to_string(),
         "--print".to_string(),
-        format!("before_dl:{HEADERS_MARKER}%(http_headers)j"),
+        format!("{HEADERS_MARKER}%(http_headers)j"),
         "-g".to_string(),
     ];
     args.extend_from_slice(common_args);
@@ -260,7 +260,7 @@ mod tests {
         assert!(args.lines().any(|arg| arg == "--print"));
         assert!(args
             .lines()
-            .any(|arg| arg == format!("before_dl:{HEADERS_MARKER}%(http_headers)j")));
+            .any(|arg| arg == format!("{HEADERS_MARKER}%(http_headers)j")));
         assert!(args
             .lines()
             .any(|arg| arg == "https://youtube.example/watch?v=test"));
