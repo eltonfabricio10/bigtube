@@ -63,15 +63,26 @@ pub(crate) fn page_header_trailing(
     cb.upcast()
 }
 
+pub(crate) fn make_spinner(size: i32, margins: [i32; 4], spinning: bool) -> gtk::Spinner {
+    let spinner = gtk::Spinner::new();
+    spinner.set_size_request(size, size);
+    spinner.set_margin_top(margins[0]);
+    spinner.set_margin_start(margins[1]);
+    spinner.set_margin_bottom(margins[2]);
+    spinner.set_margin_end(margins[3]);
+    if spinning {
+        spinner.start();
+    }
+    spinner
+}
+
 /// A centered spinner + label, used as a "loading" stack page.
 pub(crate) fn loading_page(label: &str) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 12);
     b.set_valign(gtk::Align::Center);
     b.set_halign(gtk::Align::Center);
     b.set_vexpand(true);
-    let spinner = gtk::Spinner::new();
-    spinner.set_size_request(48, 48);
-    spinner.start();
+    let spinner = make_spinner(48, [0; 4], true);
     b.append(&spinner);
     let lbl = gtk::Label::new(Some(label));
     lbl.add_css_class("dim-label");

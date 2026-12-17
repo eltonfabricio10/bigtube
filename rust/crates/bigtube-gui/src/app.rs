@@ -26,7 +26,7 @@ mod format;
 mod search;
 mod settings;
 mod theme;
-mod widgets;
+pub(crate) mod widgets;
 
 use clipboard::start_clipboard_monitor;
 use converter::{build_converter_page, load_converter_history, load_pending_conv};
@@ -265,8 +265,7 @@ impl AppState {
             spinner.stop();
             self.busy_card.remove(&*spinner);
 
-            let fresh_spinner = busy_spinner();
-            fresh_spinner.start();
+            let fresh_spinner = widgets::make_spinner(54, [34, 64, 0, 64], true);
             self.busy_card.prepend(&fresh_spinner);
             *spinner = fresh_spinner;
         }
@@ -333,15 +332,6 @@ impl AppState {
     }
 }
 
-fn busy_spinner() -> gtk::Spinner {
-    let spinner = gtk::Spinner::new();
-    spinner.set_size_request(54, 54);
-    spinner.set_margin_top(34);
-    spinner.set_margin_start(64);
-    spinner.set_margin_end(64);
-    spinner
-}
-
 /// Enable/disable a page's filter control (greys out the funnel when the list is
 /// empty). A no-op until the page has stored its control.
 fn set_filter_enabled(slot: &RefCell<Option<gtk::Widget>>, enabled: bool) {
@@ -365,7 +355,7 @@ pub fn build_window(app: &adw::Application) {
 
     let (ui_tx, ui_rx) = async_channel::unbounded::<UiMsg>();
 
-    let busy_spinner = busy_spinner();
+    let busy_spinner = widgets::make_spinner(54, [34, 64, 0, 64], false);
     let busy_card = gtk::Box::new(gtk::Orientation::Vertical, 18);
 
     let state = Rc::new(AppState {

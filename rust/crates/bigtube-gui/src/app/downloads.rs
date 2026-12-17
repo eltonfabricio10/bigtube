@@ -114,12 +114,7 @@ fn show_busy_window(parent: &gtk::Window) -> adw::Window {
     card.set_valign(gtk::Align::Center);
     card.set_vexpand(true);
     card.add_css_class("busy-card");
-    let spinner = gtk::Spinner::new();
-    spinner.set_size_request(54, 54);
-    spinner.set_margin_top(34);
-    spinner.set_margin_start(64);
-    spinner.set_margin_end(64);
-    spinner.start();
+    let spinner = super::widgets::make_spinner(54, [34, 64, 0, 64], true);
     let label = gtk::Label::new(Some(&tr("Processing...")));
     label.add_css_class("title-2");
     label.set_margin_bottom(34);

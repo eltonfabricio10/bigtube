@@ -136,9 +136,7 @@ pub fn show(
     spinner_box.set_valign(gtk::Align::Center);
     spinner_box.set_halign(gtk::Align::Center);
     spinner_box.set_vexpand(true);
-    let spinner = gtk::Spinner::new();
-    spinner.set_size_request(48, 48);
-    spinner.start();
+    let spinner = crate::app::widgets::make_spinner(48, [0; 4], true);
     spinner_box.append(&spinner);
     let loading = gtk::Label::new(Some(&tr("Loading playlist…")));
     loading.add_css_class("dim-label");

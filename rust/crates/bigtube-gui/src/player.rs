@@ -577,7 +577,7 @@ pub fn build(
     crate::app::a11y_label(&btn_next, &tr("Next"));
     btn_next.set_sensitive(false);
     // Buffering spinner shown in place of the play button while loading.
-    let spinner = gtk::Spinner::new();
+    let spinner = crate::app::widgets::make_spinner(16, [0; 4], false);
     spinner.set_visible(false);
     let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 5);
     button_box.set_halign(gtk::Align::Center);
