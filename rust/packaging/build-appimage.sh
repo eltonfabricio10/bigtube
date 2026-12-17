@@ -40,7 +40,8 @@ fetch "$raw/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh"
 # The GTK plugin may export X11 explicitly on Wayland, which prevents GTK 4
 # applications from using the native Wayland backend on affected distributions.
 # Remove the forced backend from the downloaded plugin before creating the AppDir.
-sed -i -E '/^[[:space:]]*export[[:space:]]+GDK_BACKEND=(x11|X11)([[:space:]]|$)/d' linuxdeploy-plugin-gtk.sh
+sed -i -E '/^[[:space:]]*export[[:space:]]+GDK_BACKEND=(x11|X11)([[:space:]]|$)/d' \
+  "$tools/linuxdeploy-plugin-gtk.sh"
 # appimagetool packages the AppDir in a separate step (we package by hand so the
 # RELR fixup below lands between deploy and packaging).
 fetch "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" appimagetool
