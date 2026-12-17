@@ -175,7 +175,8 @@ struct AppState {
     conv_cancel: RefCell<Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
     conv_threads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     player: RefCell<Option<Rc<crate::player::Player>>>,
-    busy_spinner: gtk::Spinner,
+    busy_spinner: RefCell<gtk::Spinner>,
+    busy_card: gtk::Box,
     // Centered "busy" card (spinner + message) shown over the whole window
     // during a background fetch, instead of a header spinner + bottom toast.
     busy_overlay: gtk::Box,
@@ -259,9 +260,17 @@ impl AppState {
 
     /// Show the header busy spinner (ref-counted across concurrent tasks).
     fn busy_begin(&self) {
+        if self.busy_count.get() == 0 {
+            let mut spinner = self.busy_spinner.borrow_mut();
+            spinner.stop();
+            self.busy_card.remove(&*spinner);
+
+            let fresh_spinner = busy_spinner();
+            fresh_spinner.start();
+            self.busy_card.prepend(&fresh_spinner);
+            *spinner = fresh_spinner;
+        }
         self.busy_count.set(self.busy_count.get() + 1);
-        self.busy_spinner.stop();
-        self.busy_spinner.start();
         self.busy_overlay.set_visible(true);
     }
 
@@ -269,7 +278,7 @@ impl AppState {
         let n = (self.busy_count.get() - 1).max(0);
         self.busy_count.set(n);
         if n == 0 {
-            self.busy_spinner.stop();
+            self.busy_spinner.borrow().stop();
             self.busy_overlay.set_visible(false);
         }
     }
@@ -324,6 +333,15 @@ impl AppState {
     }
 }
 
+fn busy_spinner() -> gtk::Spinner {
+    let spinner = gtk::Spinner::new();
+    spinner.set_size_request(54, 54);
+    spinner.set_margin_top(34);
+    spinner.set_margin_start(64);
+    spinner.set_margin_end(64);
+    spinner
+}
+
 /// Enable/disable a page's filter control (greys out the funnel when the list is
 /// empty). A no-op until the page has stored its control.
 fn set_filter_enabled(slot: &RefCell<Option<gtk::Widget>>, enabled: bool) {
@@ -346,6 +364,9 @@ pub fn build_window(app: &adw::Application) {
     converter_box.add_css_class("background");
 
     let (ui_tx, ui_rx) = async_channel::unbounded::<UiMsg>();
+
+    let busy_spinner = busy_spinner();
+    let busy_card = gtk::Box::new(gtk::Orientation::Vertical, 18);
 
     let state = Rc::new(AppState {
         window: RefCell::new(None),
@@ -374,7 +395,8 @@ pub fn build_window(app: &adw::Application) {
         conv_cancel: RefCell::new(None),
         conv_threads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         player: RefCell::new(None),
-        busy_spinner: gtk::Spinner::new(),
+        busy_spinner: RefCell::new(busy_spinner),
+        busy_card,
         busy_overlay: gtk::Box::new(gtk::Orientation::Vertical, 14),
         busy_count: Cell::new(0),
         bot_block_hinted: Cell::new(false),
@@ -457,23 +479,20 @@ pub fn build_window(app: &adw::Application) {
         scrim.add_css_class("busy-dim");
         scrim.set_visible(false);
 
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        let card = &state.busy_card;
         card.set_halign(gtk::Align::Center);
         card.set_valign(gtk::Align::Center);
         // In a vertical box a single child packs to the TOP; vexpand gives the
         // card the full height so valign=Center actually centers it vertically.
         card.set_vexpand(true);
         card.add_css_class("busy-card");
-        state.busy_spinner.set_size_request(54, 54);
-        state.busy_spinner.set_margin_top(34);
-        state.busy_spinner.set_margin_start(64);
-        state.busy_spinner.set_margin_end(64);
+        let spinner = state.busy_spinner.borrow().clone();
         let label = gtk::Label::new(Some(&tr("Processing...")));
         label.add_css_class("title-2");
         label.set_margin_bottom(34);
-        card.append(&state.busy_spinner);
+        card.append(&spinner);
         card.append(&label);
-        scrim.append(&card);
+        scrim.append(card);
     }
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&toolbar));
