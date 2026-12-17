@@ -103,8 +103,6 @@ version = "2.4.44"
 dependencies = [
  "bigtube-core",
  "clap",
- "serde_json",
- "tracing",
  "tracing-subscriber",
 ]
 

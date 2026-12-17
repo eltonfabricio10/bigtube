@@ -13,6 +13,4 @@ path = "src/main.rs"
 [dependencies]
 bigtube-core = { path = "../bigtube-core" }
 clap = { version = "4", features = ["derive"] }
-serde_json = { workspace = true }
-tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

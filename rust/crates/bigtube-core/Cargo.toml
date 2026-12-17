@@ -24,6 +24,3 @@ wait-timeout = "0.2"
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["signal", "process"] }
 libc = "0.2"
-
-[dev-dependencies]
-serde_json = { workspace = true }
