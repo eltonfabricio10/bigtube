@@ -1188,7 +1188,11 @@ pub fn build(
                     }
                 }
                 gst::MessageView::Error(err) => {
-                    tracing::error!("GStreamer error: {}", err.error());
+                    let error = err.error().to_string();
+                    tracing::error!("GStreamer error: {error}");
+                    if is_access_block_error(&error) {
+                        (p.on_stream_error)(StreamError::AccessBlocked);
+                    }
                     p.handle_stream_error();
                 }
                 _ => {}
@@ -1518,13 +1522,7 @@ impl Player {
         let headers = headers.to_vec();
         source.connect("source-setup", false, move |values| {
             if let Ok(http_source) = values[1].get::<gst::Element>() {
-                if http_source.find_property("extra-headers").is_some() && !headers.is_empty() {
-                    let mut extra_headers = gst::Structure::new_empty("headers");
-                    for (name, value) in &headers {
-                        extra_headers.set(name, value);
-                    }
-                    http_source.set_property("extra-headers", extra_headers);
-                }
+                configure_http_source(&http_source, &headers);
             }
             None
         });
@@ -2029,6 +2027,48 @@ fn stream_uri(source: &StreamSource) -> String {
     to_uri(&source.url)
 }
 
+fn is_access_block_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("forbidden")
+        || error.contains("too many requests")
+        || error.contains("http 403")
+        || error.contains("http 429")
+        || error.contains("status code 403")
+        || error.contains("status code 429")
+}
+
+fn configure_http_source(source: &gst::Element, headers: &[(String, String)]) {
+    let mut extra_headers = gst::Structure::new_empty("headers");
+    let mut has_extra_headers = false;
+    let mut user_agent = None;
+
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("user-agent") {
+            user_agent = Some(value);
+        } else {
+            extra_headers.set(name, value);
+            has_extra_headers = true;
+        }
+    }
+
+    if let Some(user_agent) = user_agent {
+        if source.find_property("user-agent").is_some() {
+            source.set_property("user-agent", user_agent);
+        } else {
+            extra_headers.set("User-Agent", user_agent);
+            has_extra_headers = true;
+        }
+    }
+
+    if has_extra_headers {
+        if source.find_property("extra-headers").is_some() {
+            source.set_property("extra-headers", extra_headers);
+        } else {
+            tracing::warn!("HTTP source does not support yt-dlp request headers");
+        }
+    }
+}
+
 /// Whether a local path looks like a video file (vs audio-only).
 fn is_video_ext(path: &str) -> bool {
     let ext = std::path::Path::new(path)
@@ -2076,5 +2116,33 @@ mod tests {
             headers: Vec::new(),
         };
         assert_eq!(stream_uri(&source), source.url);
+    }
+
+    #[test]
+    fn gstreamer_http_source_uses_yt_dlp_user_agent_property() {
+        gst::init().unwrap();
+        let source = gst::ElementFactory::make("souphttpsrc").build().unwrap();
+        configure_http_source(
+            &source,
+            &[
+                ("User-Agent".into(), "yt-dlp test agent".into()),
+                ("Referer".into(), "https://www.youtube.com/".into()),
+            ],
+        );
+
+        assert_eq!(source.property::<String>("user-agent"), "yt-dlp test agent");
+        let headers = source.property::<gst::Structure>("extra-headers");
+        assert_eq!(
+            headers.get::<String>("Referer").unwrap(),
+            "https://www.youtube.com/"
+        );
+    }
+
+    #[test]
+    fn gstreamer_access_blocks_use_cookie_guidance() {
+        assert!(is_access_block_error("Forbidden"));
+        assert!(is_access_block_error("HTTP Error 403: Forbidden"));
+        assert!(is_access_block_error("HTTP 429: Too Many Requests"));
+        assert!(!is_access_block_error("Connection timed out"));
     }
 }
