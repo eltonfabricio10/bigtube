@@ -871,6 +871,19 @@ fn search_error_message(e: &bigtube_core::errors::BigTubeError) -> SearchFailure
     }
 }
 
+fn show_search_loading(state: &AppState) {
+    // GTK 4.24 pauses GtkSpinner's SVG paintable on unmap, but remapping an
+    // existing spinner does not resume that paintable. A fresh widget starts a
+    // new animation for each search.
+    if let Some(previous) = state.search_stack.child_by_name("loading") {
+        state.search_stack.remove(&previous);
+    }
+    state
+        .search_stack
+        .add_named(&loading_page(&tr("Searching")), Some("loading"));
+    state.search_stack.set_visible_child_name("loading");
+}
+
 fn run_search(state: &Rc<AppState>, query: String, source: String, kind: String) {
     let query = query.trim().to_string();
     if query.is_empty() {
@@ -891,8 +904,8 @@ fn run_search(state: &Rc<AppState>, query: String, source: String, kind: String)
         .get_bool("save_search_history");
     bigtube_core::search_history::SearchHistory::new(search_history_path()).add(&query, save);
 
-    // Show the spinner page while the search runs.
-    state.search_stack.set_visible_child_name("loading");
+    // Show a fresh spinner page while the search runs.
+    show_search_loading(state);
 
     // A direct link (incl. a playlist URL) is expanded into its videos by the
     // core, so suppress any playlist wrapper rows — a pasted playlist lists its
