@@ -1458,7 +1458,7 @@ impl Player {
             let _ = self.pipeline.remove(&source);
         }
 
-        let video_uri = to_uri(&streams.video.url);
+        let video_uri = stream_uri(&streams.video);
         let (video_uri, video_headers, audio_source) = match streams.audio {
             Some(audio) => (video_uri, streams.video.headers, Some(audio)),
             None => (video_uri, streams.video.headers, None),
@@ -1474,7 +1474,7 @@ impl Player {
                             return;
                         }
                     };
-                match self.add_uri_source(&to_uri(&audio.url), &audio.headers, false, true) {
+                match self.add_uri_source(&stream_uri(&audio), &audio.headers, false, true) {
                     Ok(audio_source) => vec![video_source, audio_source],
                     Err(error) => {
                         tracing::warn!("could not add preview audio stream: {error}");
@@ -2025,6 +2025,10 @@ fn to_uri(url: &str) -> String {
     }
 }
 
+fn stream_uri(source: &StreamSource) -> String {
+    to_uri(&source.url)
+}
+
 /// Whether a local path looks like a video file (vs audio-only).
 fn is_video_ext(path: &str) -> bool {
     let ext = std::path::Path::new(path)
@@ -2063,5 +2067,14 @@ mod tests {
         assert!(width <= 400);
         assert!(height <= 280);
         assert!(width > 0 && height > 0);
+    }
+
+    #[test]
+    fn gstreamer_uri_keeps_the_direct_yt_dlp_stream_url() {
+        let source = StreamSource {
+            url: "https://media.example/direct-stream".into(),
+            headers: Vec::new(),
+        };
+        assert_eq!(stream_uri(&source), source.url);
     }
 }
