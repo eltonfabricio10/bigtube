@@ -192,7 +192,7 @@ jobs:
           ls -l bigtube_*.deb
 
       - name: Attach the .deb to the release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
           files: bigtube_*.deb
@@ -254,7 +254,7 @@ jobs:
           ls -l bigtube-*.rpm
 
       - name: Attach the .rpm to the release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
           files: bigtube-*.rpm
@@ -308,7 +308,7 @@ jobs:
           ls -lh BigTube-*.AppImage
 
       - name: Attach the AppImage to the release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
           files: BigTube-*.AppImage
