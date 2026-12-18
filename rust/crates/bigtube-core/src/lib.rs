@@ -22,6 +22,7 @@ pub mod locale;
 pub mod network_checker;
 pub mod paths;
 pub mod player;
+pub mod preview_proxy;
 pub mod process;
 pub mod progress;
 pub mod scheduled_downloads;
