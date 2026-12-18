@@ -28,8 +28,10 @@ const YOUTUBE_PREVIEW_SELECTOR: &str = "bv[height<=480][vcodec^=avc1][protocol^=
 /// Single muxed stream for every other site.
 const MUXED_PREVIEW_SELECTOR: &str =
     "18/best[height<=360][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none]/best";
-/// One line per selected format: format id, HTTP headers as JSON, stream URL.
-const PREVIEW_PRINT_TEMPLATE: &str = "%(format_id)s\t%(http_headers)j\t%(url)s";
+/// yt-dlp prints the full info JSON; the selected formats (with their URLs
+/// and HTTP headers) live in `requested_formats`. A `--print` template does
+/// not work here: with separate video+audio formats it is applied once to
+/// the merged format, whose `url` is empty.
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StreamUrls {
@@ -61,8 +63,7 @@ fn build_preview_args(common_args: &[String], url: &str) -> Vec<String> {
         } else {
             MUXED_PREVIEW_SELECTOR.to_string()
         },
-        "--print".to_string(),
-        PREVIEW_PRINT_TEMPLATE.to_string(),
+        "-J".to_string(),
     ];
     if youtube {
         args.push("--extractor-args".to_string());
@@ -74,51 +75,63 @@ fn build_preview_args(common_args: &[String], url: &str) -> Vec<String> {
 }
 
 fn parse_preview_output(output: &str) -> Result<StreamUrls, StreamError> {
-    let mut sources = Vec::new();
-    for line in output.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let mut fields = line.splitn(3, '\t');
-        let (_format_id, headers_json, url) = match (fields.next(), fields.next(), fields.next()) {
-            (Some(id), Some(headers), Some(url)) => (id, headers, url),
-            _ => continue,
-        };
-        if !url.starts_with("https://") && !url.starts_with("http://") {
+    let info: serde_json::Value = serde_json::from_str(output).map_err(|error| {
+        StreamError::ExtractionFailed(format!("yt-dlp returned invalid JSON: {error}"))
+    })?;
+    // Separate video+audio selections land in `requested_formats`; a single
+    // muxed format is described by the top-level object itself.
+    let formats: Vec<&serde_json::Value> = match info.get("requested_formats") {
+        Some(serde_json::Value::Array(formats)) if !formats.is_empty() => formats.iter().collect(),
+        _ => vec![&info],
+    };
+    let mut video = None;
+    let mut audio = None;
+    for format in formats {
+        let Some(source) = stream_source(format) else {
             continue;
+        };
+        let has_video = codec_present(format, "vcodec");
+        let has_audio = codec_present(format, "acodec");
+        if has_video && video.is_none() {
+            video = Some(source);
+        } else if has_audio && !has_video && audio.is_none() {
+            audio = Some(source);
         }
-        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(headers_json)
-            .map_err(|error| {
-                StreamError::ExtractionFailed(format!(
-                    "yt-dlp returned invalid HTTP headers: {error}"
-                ))
-            })?;
-        let headers = parsed
-            .into_iter()
-            .filter_map(|(name, value)| value.as_str().map(|v| (name, v.to_string())))
-            .collect();
-        sources.push(StreamSource {
-            url: url.to_string(),
-            headers,
-        });
     }
-    match sources.len() {
-        0 => Err(StreamError::ExtractionFailed(
+    match video {
+        Some(video) => Ok(StreamUrls { video, audio }),
+        None => Err(StreamError::ExtractionFailed(
             "yt-dlp returned no valid stream URL".into(),
         )),
-        1 => Ok(StreamUrls {
-            video: sources.into_iter().next().unwrap(),
-            audio: None,
-        }),
-        // yt-dlp prints the selected formats in selector order: video, audio.
-        2 => {
-            let mut sources = sources.into_iter();
-            Ok(StreamUrls {
-                video: sources.next().unwrap(),
-                audio: sources.next(),
-            })
-        }
-        _ => Err(StreamError::FormatUnavailable(
-            "yt-dlp selected more than two preview streams".into(),
-        )),
     }
+}
+
+fn codec_present(format: &serde_json::Value, key: &str) -> bool {
+    format
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|codec| codec != "none")
+}
+
+fn stream_source(format: &serde_json::Value) -> Option<StreamSource> {
+    let url = format.get("url")?.as_str()?;
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return None;
+    }
+    let headers = format
+        .get("http_headers")
+        .and_then(serde_json::Value::as_object)
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|(name, value)| value.as_str().map(|v| (name.clone(), v.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(StreamSource {
+        url: url.to_string(),
+        headers,
+    })
 }
 
 fn extract_with_ytdlp(
@@ -235,8 +248,13 @@ mod tests {
 
     #[test]
     fn preview_output_parses_separate_video_and_audio() {
-        let output = "135\t{\"User-Agent\":\"agent\"}\thttps://rr.googlevideo.com/video\n\
-                      140\t{\"User-Agent\":\"agent\"}\thttps://rr.googlevideo.com/audio\n";
+        let output = r#"{"requested_formats":[
+            {"format_id":"135","vcodec":"avc1.4d401f","acodec":"none",
+             "url":"https://rr.googlevideo.com/video",
+             "http_headers":{"User-Agent":"agent"}},
+            {"format_id":"140","vcodec":"none","acodec":"mp4a.40.2",
+             "url":"https://rr.googlevideo.com/audio",
+             "http_headers":{"User-Agent":"agent"}}]}"#;
         let streams = parse_preview_output(output).unwrap();
         assert_eq!(streams.video.url, "https://rr.googlevideo.com/video");
         assert_eq!(
@@ -247,7 +265,9 @@ mod tests {
 
     #[test]
     fn preview_output_parses_a_single_muxed_stream() {
-        let output = "18\t{\"Referer\":\"https://example.com/\"}\thttps://media.example/stream\n";
+        let output = r#"{"format_id":"18","vcodec":"avc1.42001E","acodec":"mp4a.40.2",
+            "url":"https://media.example/stream",
+            "http_headers":{"Referer":"https://example.com/"}}"#;
         let streams = parse_preview_output(output).unwrap();
         assert_eq!(streams.video.url, "https://media.example/stream");
         assert_eq!(
@@ -260,7 +280,7 @@ mod tests {
     #[test]
     fn preview_output_rejects_missing_stream_urls() {
         assert_eq!(
-            parse_preview_output(""),
+            parse_preview_output("{}"),
             Err(StreamError::ExtractionFailed(
                 "yt-dlp returned no valid stream URL".into()
             ))
@@ -279,8 +299,7 @@ mod tests {
             &script_path,
             "#!/bin/sh\n\
              printf '%s\\n' \"$@\" > \"$ARGS_PATH\"\n\
-             printf '135\\t{\"User-Agent\":\"test-agent\"}\\thttps://rr.googlevideo.com/video\\n'\n\
-             printf '140\\t{\"User-Agent\":\"test-agent\"}\\thttps://rr.googlevideo.com/audio\\n'\n",
+             printf '%s\\n' '{\"requested_formats\":[{\"format_id\":\"135\",\"vcodec\":\"avc1\",\"acodec\":\"none\",\"url\":\"https://rr.googlevideo.com/video\",\"http_headers\":{\"User-Agent\":\"test-agent\"}},{\"format_id\":\"140\",\"vcodec\":\"none\",\"acodec\":\"mp4a\",\"url\":\"https://rr.googlevideo.com/audio\",\"http_headers\":{\"User-Agent\":\"test-agent\"}}]}'\n",
         )
         .unwrap();
         std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -298,7 +317,7 @@ mod tests {
         assert!(args
             .lines()
             .any(|arg| arg == "youtube:player_client=visionos"));
-        assert!(args.lines().any(|arg| arg == PREVIEW_PRINT_TEMPLATE));
+        assert!(args.lines().any(|arg| arg == "-J"));
         assert_eq!(streams.video.url, "https://rr.googlevideo.com/video");
         assert_eq!(
             streams.audio.unwrap().url,
