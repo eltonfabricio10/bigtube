@@ -15,19 +15,21 @@
 //! so the GUI still sees the 403 and can warn the user.
 //!
 //! GStreamer may open the same stream more than once (typefinding, then
-//! decoding), and googlevideo refuses chunks requested in parallel or out
-//! of order on one signed URL — measured 2026-12-17: the first preview
-//! after opening the app died on the second audio chunk. So upstream
-//! fetches are serialized through a shared chunk cache: each aligned
-//! 1 MiB chunk is fetched at most once, in order, and repeated reads
-//! (probes, seeks back) are served from memory. A refused chunk is
-//! retried briefly before giving up, since the refusal is transient.
+//! decoding) and seeks to the tail for the MP4 index, and googlevideo
+//! refuses chunks requested in parallel or out of order on one signed URL
+//! — measured 2026-12-17/18: previews died a few chunks in with 403.
+//! So the proxy downloads the stream itself, sequentially from byte 0
+//! like yt-dlp does, into a shared chunk cache; client reads are served
+//! from the cache, waiting for the download to reach them. A tail probe
+//! therefore waits for the sequential download instead of jumping the
+//! queue upstream. A refused chunk is retried briefly before giving up,
+//! since the refusal is transient.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -37,22 +39,35 @@ use crate::player::StreamSource;
 /// head, mid-file and on direct seeks; much larger single ranges were not.
 const CHUNK: u64 = 1024 * 1024;
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
-/// Cap on cached chunks per stream; beyond it the cache is dropped and
-/// chunks are refetched on demand (a seek back still works, just slower).
+/// Cap on cached chunks per stream; beyond it the oldest chunks are
+/// evicted (a seek back into an evicted region reports an error instead
+/// of jumping the upstream queue).
 const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
+/// How far ahead of the furthest client read the downloader may run, so
+/// previewing a long video does not download all of it up front. A tail
+/// probe counts as a read, so it still pulls the download to the end.
+const DOWNLOAD_AHEAD_CHUNKS: u64 = 8;
 /// Attempts per upstream chunk before a refusal is passed through.
 const FETCH_ATTEMPTS: u32 = 3;
 
-/// State shared by every connection to one proxy: the chunk cache plus the
-/// stream metadata learned from the first upstream response. The mutex is
-/// held across upstream fetches, which serializes them per stream.
+/// State shared by the downloader thread and every connection to one
+/// proxy: the chunk cache plus the stream metadata learned from the first
+/// upstream response.
 #[derive(Default)]
 struct ProxyState {
     total: Option<u64>,
     content_type: Option<String>,
     chunks: HashMap<u64, Arc<Vec<u8>>>,
     cached_bytes: usize,
+    /// The sequential download finished (whole stream cached or dropped).
+    finished: bool,
+    /// Upstream status that ended the download early, if any.
+    error: Option<u16>,
+    /// Furthest chunk any client has asked for.
+    requested_max: u64,
 }
+
+type SharedState = Arc<(Mutex<ProxyState>, Condvar)>;
 
 /// A running proxy for one upstream stream. Dropping it stops the listener;
 /// in-flight connections finish on their own (the pipeline is already gone
@@ -60,6 +75,7 @@ struct ProxyState {
 pub struct PreviewProxy {
     local_url: String,
     shutdown: Arc<AtomicBool>,
+    state: SharedState,
     listener_thread: Option<JoinHandle<()>>,
 }
 
@@ -73,6 +89,7 @@ impl PreviewProxy {
 impl Drop for PreviewProxy {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        self.state.1.notify_all();
         // Wake the accept loop so it notices the shutdown flag.
         if let Some(addr) = self
             .local_url
@@ -116,24 +133,30 @@ pub fn proxy_googlevideo(source: &StreamSource) -> Option<PreviewProxy> {
     let token = random_token();
     let local_url = format!("http://127.0.0.1:{port}/{token}");
     let shutdown = Arc::new(AtomicBool::new(false));
-    let upstream = source.clone();
-    let state = Arc::new(Mutex::new(ProxyState::default()));
+    let state: SharedState = Arc::new((Mutex::new(ProxyState::default()), Condvar::new()));
+    {
+        let source = source.clone();
+        let state = state.clone();
+        let shutdown = shutdown.clone();
+        std::thread::spawn(move || download_sequentially(source, state, shutdown));
+    }
     let thread_shutdown = shutdown.clone();
+    let listener_state = state.clone();
     let listener_thread = std::thread::spawn(move || {
         for connection in listener.incoming() {
             if thread_shutdown.load(Ordering::SeqCst) {
                 break;
             }
             let Ok(stream) = connection else { continue };
-            let upstream = upstream.clone();
-            let state = state.clone();
+            let state = listener_state.clone();
             let token = token.clone();
-            std::thread::spawn(move || handle_connection(stream, &upstream, &state, &token));
+            std::thread::spawn(move || handle_connection(stream, &state, &token));
         }
     });
     Some(PreviewProxy {
         local_url,
         shutdown,
+        state,
         listener_thread: Some(listener_thread),
     })
 }
@@ -290,12 +313,7 @@ fn respond_status(stream: &mut TcpStream, status: u16) {
     );
 }
 
-fn handle_connection(
-    mut stream: TcpStream,
-    source: &StreamSource,
-    state: &Mutex<ProxyState>,
-    token: &str,
-) {
+fn handle_connection(mut stream: TcpStream, state: &SharedState, token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let Some(request) = read_request(&mut stream) else {
         return;
@@ -307,7 +325,7 @@ fn handle_connection(
     let (start, requested_end) = request.range.unwrap_or((0, None));
 
     // First chunk: also learns the total size from Content-Range.
-    let first = match cached_chunk(source, state, start / CHUNK) {
+    let first = match cached_chunk(state, start / CHUNK) {
         Ok(chunk) => chunk,
         Err(status) => {
             respond_status(&mut stream, status);
@@ -315,7 +333,7 @@ fn handle_connection(
         }
     };
     let (total, content_type) = {
-        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = state.0.lock().unwrap_or_else(|e| e.into_inner());
         (state.total, state.content_type.clone())
     };
     let Some(total) = total else {
@@ -360,7 +378,7 @@ fn handle_connection(
         if position > final_end {
             return;
         }
-        match cached_chunk(source, state, position / CHUNK) {
+        match cached_chunk(state, position / CHUNK) {
             Ok(next) => chunk = next,
             Err(status) => {
                 // Truncated body: closing here surfaces as a stream error
@@ -374,40 +392,115 @@ fn handle_connection(
     }
 }
 
-/// The aligned 1 MiB chunk `index`, from cache or fetched upstream (at most
-/// once per proxy, serialized by the state lock). `Err(status)` carries the
-/// upstream refusal to pass through.
-fn cached_chunk(
-    source: &StreamSource,
-    state: &Mutex<ProxyState>,
-    index: u64,
-) -> Result<Arc<Vec<u8>>, u16> {
-    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(chunk) = state.chunks.get(&index) {
-        return Ok(chunk.clone());
+/// The aligned 1 MiB chunk `index`, waiting for the sequential download
+/// to reach it. `Err(status)` carries the upstream refusal to pass through.
+fn cached_chunk(state: &SharedState, index: u64) -> Result<Arc<Vec<u8>>, u16> {
+    let (lock, ready) = &**state;
+    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if index > state.requested_max {
+        state.requested_max = index;
+        ready.notify_all();
     }
-    let start = index * CHUNK;
-    let end = match state.total {
-        Some(total) if start >= total => return Err(416),
-        Some(total) => (start + CHUNK - 1).min(total - 1),
-        None => start + CHUNK - 1,
-    };
-    let fetched = fetch_chunk(source, start, end).ok_or(502u16)?;
-    if fetched.status != 206 {
-        return Err(fetched.status);
+    loop {
+        if let Some(chunk) = state.chunks.get(&index) {
+            return Ok(chunk.clone());
+        }
+        if let Some(total) = state.total {
+            if index * CHUNK >= total {
+                return Err(416);
+            }
+        }
+        if let Some(status) = state.error {
+            return Err(status);
+        }
+        if state.finished {
+            return Err(502);
+        }
+        state = ready.wait(state).unwrap_or_else(|e| e.into_inner());
     }
-    if state.total.is_none() {
-        state.total = fetched.total;
-        state.content_type = fetched.content_type;
+}
+
+/// Fetch the whole stream chunk by chunk, in order, into the cache.
+/// Stops at the end of the stream, on a persistent refusal, or when the
+/// proxy is dropped.
+fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc<AtomicBool>) {
+    let mut index = 0u64;
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            break;
+        }
+        {
+            let (lock, ready) = &*state;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while index > guard.requested_max + DOWNLOAD_AHEAD_CHUNKS
+                && !shutdown.load(Ordering::SeqCst)
+            {
+                guard = ready.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+            if shutdown.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        let total = state.0.lock().unwrap_or_else(|e| e.into_inner()).total;
+        if let Some(total) = total {
+            if index * CHUNK >= total {
+                break;
+            }
+        }
+        let start = index * CHUNK;
+        let end = match total {
+            Some(total) => (start + CHUNK - 1).min(total - 1),
+            None => start + CHUNK - 1,
+        };
+        match fetch_chunk(&source, start, end) {
+            Some(fetched) if fetched.status == 206 => {
+                let done = fetched.body.is_empty();
+                {
+                    let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.total.is_none() {
+                        state.total = fetched.total;
+                        state.content_type = fetched.content_type;
+                    }
+                    if !done {
+                        let chunk = Arc::new(fetched.body);
+                        state.cached_bytes += chunk.len();
+                        state.chunks.insert(index, chunk);
+                        while state.cached_bytes > MAX_CACHE_BYTES {
+                            let Some(oldest) = state.chunks.keys().min().copied() else {
+                                break;
+                            };
+                            if oldest == index {
+                                break;
+                            }
+                            if let Some(evicted) = state.chunks.remove(&oldest) {
+                                state.cached_bytes -= evicted.len();
+                            }
+                        }
+                    }
+                }
+                state.1.notify_all();
+                if done {
+                    break;
+                }
+                index += 1;
+            }
+            Some(fetched) => {
+                let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                state.error = Some(fetched.status);
+                break;
+            }
+            None => {
+                let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                state.error = Some(502);
+                break;
+            }
+        }
     }
-    let chunk = Arc::new(fetched.body);
-    if state.cached_bytes + chunk.len() > MAX_CACHE_BYTES {
-        state.chunks.clear();
-        state.cached_bytes = 0;
+    {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.finished = true;
     }
-    state.cached_bytes += chunk.len();
-    state.chunks.insert(index, chunk.clone());
-    Ok(chunk)
+    state.1.notify_all();
 }
 
 #[cfg(test)]
@@ -538,23 +631,30 @@ mod tests {
             url,
             headers: Vec::new(),
         };
-        let state = Arc::new(Mutex::new(ProxyState::default()));
+        let state: SharedState = Arc::new((Mutex::new(ProxyState::default()), Condvar::new()));
+        {
+            let source = source.clone();
+            let state = state.clone();
+            let shutdown = shutdown.clone();
+            std::thread::spawn(move || download_sequentially(source, state, shutdown));
+        }
         let thread_shutdown = shutdown.clone();
+        let listener_state = state.clone();
         let listener_thread = std::thread::spawn(move || {
             for connection in listener.incoming() {
                 if thread_shutdown.load(Ordering::SeqCst) {
                     break;
                 }
                 let Ok(stream) = connection else { continue };
-                let source = source.clone();
-                let state = state.clone();
+                let state = listener_state.clone();
                 let token = token.clone();
-                std::thread::spawn(move || handle_connection(stream, &source, &state, &token));
+                std::thread::spawn(move || handle_connection(stream, &state, &token));
             }
         });
         PreviewProxy {
             local_url,
             shutdown,
+            state,
             listener_thread: Some(listener_thread),
         }
     }
@@ -603,11 +703,21 @@ mod tests {
             url,
             headers: Vec::new(),
         };
-        let state = Mutex::new(ProxyState::default());
-        let first = cached_chunk(&source, &state, 0).unwrap();
-        let again = cached_chunk(&source, &state, 0).unwrap();
+        let state: SharedState = Arc::new((Mutex::new(ProxyState::default()), Condvar::new()));
+        {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                download_sequentially(source, state, Arc::new(AtomicBool::new(false)))
+            });
+        }
+        let first = cached_chunk(&state, 0).unwrap();
+        let again = cached_chunk(&state, 0).unwrap();
         assert_eq!(first, again);
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        // The downloader fetched each chunk exactly once, in order, even
+        // though chunk 0 was read twice.
+        let last = cached_chunk(&state, 1).unwrap();
+        assert_eq!(last.len(), 1024 * 1024);
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
     }
 
     #[test]
