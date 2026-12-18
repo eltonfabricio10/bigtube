@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Icon from Tabler Icons (outline) "rotate", MIT License, with -10 drawn as paths.
-     https://github.com/tabler/tabler-icons -->
+<!-- Icon from Tabler Icons (outline) "rewind-backward-10", MIT License. https://github.com/tabler/tabler-icons
+     Strokes flattened to fills with picosvg for GTK symbolic recoloring. -->
 <svg height="16px" width="16px" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-    <g fill="none" stroke="#2e3436" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5"/>
-    </g>
-    <g fill="none" stroke="#2e3436" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M6.8 11.299999999999999 L9.2 11.299999999999999"/>
-        <path d="M10.565 10.45 L11.135 9.6 L11.135 13.0"/>
-        <path d="M12.7 9.6 L15.299999999999999 9.6 L15.299999999999999 13.0 L12.7 13.0 Z"/>
+    <g fill="#2e3436">
+        <path d="M6.293,9.707 L3.293,6.707 Q3,6.414 3,6 Q3,5.586 3.293,5.293 L6.293,2.293 Q6.586,2 7,2 Q7.414,2 7.707,2.293 Q8,2.586 8,3 Q8,3.414 7.707,3.707 L5.414,6 L7.707,8.293 Q8,8.586 8,9 Q8,9.414 7.707,9.707 Q7.414,10 7,10 Q6.586,10 6.293,9.707 Z"/>
+        <path d="M15.828,16.932 Q20.352,16.158 19.969,11.585 Q19.587,7.012 14.997,7 L4,7 Q3.586,7 3.293,6.707 Q3,6.414 3,6 Q3,5.586 3.293,5.293 Q3.586,5 4,5 L15.003,5 Q17.728,5.007 19.732,6.855 Q21.735,8.702 21.962,11.418 Q22.19,14.134 20.521,16.289 Q18.852,18.444 16.166,18.904 Q15.757,18.974 15.419,18.734 Q15.081,18.495 15.011,18.087 Q14.941,17.678 15.181,17.34 Q15.42,17.002 15.828,16.932 Z"/>
+        <path d="M7,14 L7,20 Q7,20.414 6.707,20.707 Q6.414,21 6,21 Q5.586,21 5.293,20.707 Q5,20.414 5,20 L5,14 Q5,13.586 5.293,13.293 Q5.586,13 6,13 Q6.414,13 6.707,13.293 Q7,13.586 7,14 Z"/>
+        <path d="M8,15.5 Q8,13 10.5,13 Q13,13 13,15.5 L13,18.5 Q13,21 10.5,21 Q8,21 8,18.5 L8,15.5 Z M10,15.5 L10,18.5 Q10,19 10.5,19 Q11,19 11,18.5 L11,15.5 Q11,15 10.5,15 Q10,15 10,15.5 Z"/>
     </g>
 </svg>

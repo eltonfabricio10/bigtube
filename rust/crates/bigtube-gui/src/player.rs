@@ -250,6 +250,15 @@ pub struct Player {
     // times (measured 2026-12-18: the thumb bounced straight back, the
     // pipeline errored and the player skipped to the next track).
     duration: Rc<Cell<f64>>,
+    // True once the sources were swapped to the proxy cache files;
+    // seeks then go straight to the pipeline without swapping again.
+    on_cache_files: Cell<bool>,
+    // Accumulated seek target while clicks keep coming; only the
+    // settled target fires, so rapid +-10 clicks do not restart the
+    // pipeline on every click (measured 2026-12-18: repeated clicks
+    // errored and skipped tracks).
+    pending_seek: Cell<Option<f64>>,
+    seek_gen: Cell<u64>,
     token: Arc<AtomicU64>,
     thumb_token: Arc<AtomicU64>,
     queue: RefCell<Vec<QueueItem>>,
@@ -746,6 +755,9 @@ pub fn build(
         suppress_motion: Cell::new(false),
         ov_menu_open: Cell::new(false),
         duration: Rc::new(Cell::new(0.0)),
+        on_cache_files: Cell::new(false),
+        pending_seek: Cell::new(None),
+        seek_gen: Cell::new(0),
         token: Arc::new(AtomicU64::new(0)),
         thumb_token: Arc::new(AtomicU64::new(0)),
         queue: RefCell::new(Vec::new()),
@@ -1484,6 +1496,8 @@ impl Player {
             let _ = self.pipeline.remove(&source);
         }
         self.preview_proxies.borrow_mut().clear();
+        self.on_cache_files.set(false);
+        self.pending_seek.set(None);
 
         let video_uri = self.proxied_uri(&streams.video);
         let (video_uri, video_headers, audio_source) = match streams.audio {
@@ -1970,16 +1984,32 @@ impl Player {
             .map(|t| t.seconds() as f64)
             .unwrap_or(0.0);
         let dur = self.duration.get();
-        let target = (pos + delta).clamp(0.0, if dur > 0.0 { dur } else { pos + delta });
+        let base = self.pending_seek.get().unwrap_or(pos);
+        let target = (base + delta).clamp(0.0, if dur > 0.0 { dur } else { base + delta });
+        self.pending_seek.set(Some(target));
+        let gen = self.seek_gen.get().wrapping_add(1);
+        self.seek_gen.set(gen);
+        let player = self.clone();
+        glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            if player.seek_gen.get() != gen {
+                return; // more clicks came in; the last one fires
+            }
+            player.pending_seek.set(None);
+            player.do_seek(target);
+        });
+    }
+
+    fn do_seek(self: &Rc<Self>, target: f64) {
         match self.pipeline.seek_simple(
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
             gst::ClockTime::from_seconds(target as u64),
         ) {
-            Ok(()) => tracing::debug!("seek {delta:+.0}s to {target:.0}s ok"),
-            Err(error) => {
-                tracing::warn!("seek {delta:+.0}s refused ({error}); swapping to cache files");
+            Ok(()) => tracing::debug!("seek to {target:.0}s ok"),
+            Err(error) if !self.on_cache_files.get() => {
+                tracing::warn!("seek refused ({error}); swapping to cache files");
                 self.swap_to_cache_files(target);
             }
+            Err(error) => tracing::warn!("seek to {target:.0}s failed: {error}"),
         }
     }
 
@@ -1993,7 +2023,12 @@ impl Player {
             .preview_proxies
             .borrow()
             .iter()
-            .map(|proxy| format!("file://{}", proxy.cache_path().display()))
+            .map(|proxy| {
+                // No HTTP client reads after the swap, so tell the
+                // downloader to fetch the whole stream into the file.
+                proxy.download_all();
+                format!("file://{}", proxy.cache_path().display())
+            })
             .collect();
         if uris.is_empty() {
             return;
@@ -2021,6 +2056,7 @@ impl Player {
             }
         }
         self.sources.replace(sources);
+        self.on_cache_files.set(true);
         if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
             tracing::warn!("could not restart pipeline on cache files: {error}");
             return;

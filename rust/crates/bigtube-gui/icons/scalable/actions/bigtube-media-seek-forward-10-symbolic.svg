@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Icon from Tabler Icons (outline) "rotate-clockwise", MIT License, with +10 drawn as paths.
-     https://github.com/tabler/tabler-icons -->
+<!-- Icon from Tabler Icons (outline) "rewind-forward-10", MIT License. https://github.com/tabler/tabler-icons
+     Strokes flattened to fills with picosvg for GTK symbolic recoloring. -->
 <svg height="16px" width="16px" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-    <g fill="none" stroke="#2e3436" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"/>
-    </g>
-    <g fill="none" stroke="#2e3436" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M6.8 11.299999999999999 L9.2 11.299999999999999 M8 10.1 L8 12.499999999999998"/>
-        <path d="M10.565 10.45 L11.135 9.6 L11.135 13.0"/>
-        <path d="M12.7 9.6 L15.299999999999999 9.6 L15.299999999999999 13.0 L12.7 13.0 Z"/>
+    <g fill="#2e3436">
+        <path d="M16.293,8.293 L18.586,6 L16.293,3.707 Q16,3.414 16,3 Q16,2.586 16.293,2.293 Q16.586,2 17,2 Q17.414,2 17.707,2.293 L20.707,5.293 Q21,5.586 21,6 Q21,6.414 20.707,6.707 L17.707,9.707 Q17.414,10 17,10 Q16.586,10 16.293,9.707 Q16,9.414 16,9 Q16,8.586 16.293,8.293 Z"/>
+        <path d="M7.834,18.904 Q5.306,18.478 3.652,16.52 Q1.998,14.562 2,11.999 Q2,9.101 4.05,7.05 Q6.101,5 9,5 L20,5 Q20.414,5 20.707,5.293 Q21,5.586 21,6 Q21,6.414 20.707,6.707 Q20.414,7 20,7 L9,7 Q6.929,7 5.464,8.464 Q4,9.929 4,12.001 Q3.997,16.229 8.166,16.932 Q8.575,17.001 8.815,17.338 Q9.055,17.676 8.986,18.084 Q8.917,18.493 8.58,18.733 Q8.242,18.973 7.834,18.904 Z"/>
+        <path d="M13,14 L13,20 Q13,20.414 12.707,20.707 Q12.414,21 12,21 Q11.586,21 11.293,20.707 Q11,20.414 11,20 L11,14 Q11,13.586 11.293,13.293 Q11.586,13 12,13 Q12.414,13 12.707,13.293 Q13,13.586 13,14 Z"/>
+        <path d="M14,15.501 L14,15.5 Q14,13 16.5,13 Q19,13 19,15.5 L19,18.5 Q19,21 16.5,21 Q14,21 14,18.5 L14,15.501 Z M16,15.5 L16,18.5 Q16,19 16.5,19 Q17,19 17,18.5 L17,15.5 Q17,15 16.5,15 Q16,15 16,15.5 Z"/>
     </g>
 </svg>

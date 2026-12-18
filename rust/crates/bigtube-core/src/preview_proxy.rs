@@ -83,6 +83,12 @@ struct ProxyState {
     error: Option<u16>,
     /// Furthest chunk any client has asked for.
     requested_max: u64,
+    /// Download the whole stream regardless of client reads. Set when
+    /// the player swaps to the cache file: no HTTP client reads then,
+    /// so `requested_max` stops advancing and the downloader would
+    /// park 8 chunks ahead while file playback runs into the end of
+    /// the downloaded prefix (measured 2026-12-18).
+    download_all: bool,
     /// Chunks clients are blocked waiting for, with waiter counts. The
     /// downloader serves these first, so a seek to the middle fetches
     /// that chunk next instead of downloading everything before it
@@ -136,6 +142,16 @@ impl PreviewProxy {
             index += 1;
         }
         prefix
+    }
+
+    /// Keep downloading the whole stream into the cache file even
+    /// though no HTTP client is reading from the proxy anymore.
+    pub fn download_all(&self) {
+        {
+            let mut state = self.state.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.download_all = true;
+        }
+        self.state.ready.notify_all();
     }
 
     /// Total stream size, once the first upstream response landed.
@@ -592,7 +608,7 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
                         }
                     }
                 }
-                if index <= guard.requested_max + DOWNLOAD_AHEAD_CHUNKS {
+                if guard.download_all || index <= guard.requested_max + DOWNLOAD_AHEAD_CHUNKS {
                     break;
                 }
                 guard = state.ready.wait(guard).unwrap_or_else(|e| e.into_inner());
