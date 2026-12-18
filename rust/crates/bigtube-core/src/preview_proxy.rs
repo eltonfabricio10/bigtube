@@ -272,14 +272,19 @@ struct UpstreamChunk {
 /// Fetch one bounded chunk, retrying transient refusals (403/429/5xx and
 /// network errors) with a short backoff. A chunk that keeps refusing is
 /// returned as-is so the caller can pass the status through.
-fn fetch_chunk(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamChunk> {
+fn fetch_chunk(
+    agent: &ureq::Agent,
+    source: &StreamSource,
+    start: u64,
+    end: u64,
+) -> Option<UpstreamChunk> {
     let mut last = None;
     for attempt in 0..FETCH_ATTEMPTS {
         if attempt > 0 {
             let backoff_ms = (500u64 << (attempt - 1)).min(8_000);
             std::thread::sleep(Duration::from_millis(backoff_ms));
         }
-        match fetch_chunk_once(source, start, end) {
+        match fetch_chunk_once(agent, source, start, end) {
             Some(chunk) if chunk.status == 206 => return Some(chunk),
             Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
                 last = Some(chunk)
@@ -290,16 +295,19 @@ fn fetch_chunk(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamCh
     last
 }
 
-fn fetch_chunk_once(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamChunk> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
-    // Deliberately no forwarded headers: measured 2026-12-18, replaying
-    // yt-dlp's http_headers (visionos User-Agent, Accept, Accept-Language,
-    // Sec-Fetch-Mode) makes googlevideo cut the stream with 403 after
-    // 2 MiB, while the same sequential bounded ranges without them are
-    // served whole. The signed URL carries its own authorization.
+fn fetch_chunk_once(
+    agent: &ureq::Agent,
+    source: &StreamSource,
+    start: u64,
+    end: u64,
+) -> Option<UpstreamChunk> {
+    // Deliberately no forwarded headers; the signed URL carries its own
+    // authorization. What matters is the connection: the agent is shared
+    // by every chunk of one stream so ranges ride the same keep-alive
+    // connection, like yt-dlp's downloader. Measured 2026-12-18 on an
+    // 83-minute video, a fresh connection per chunk is refused with 403
+    // after the first 1 MiB, while the same sequential ranges on one
+    // connection are served whole.
     let request = agent
         .get(&source.url)
         .set("Range", &format!("bytes={start}-{end}"));
@@ -480,6 +488,12 @@ fn cached_chunk(state: &SharedState, index: u64) -> Result<Vec<u8>, u16> {
 /// Stops at the end of the stream, on a persistent refusal, or when the
 /// proxy is dropped.
 fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc<AtomicBool>) {
+    // One agent for the whole stream: its connection pool reuses the
+    // keep-alive connection across chunks (see fetch_chunk_once).
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .build();
     let mut index = 0u64;
     loop {
         if shutdown.load(Ordering::SeqCst) {
@@ -507,7 +521,7 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
             Some(total) => (start + CHUNK - 1).min(total - 1),
             None => start + CHUNK - 1,
         };
-        match fetch_chunk(&source, start, end) {
+        match fetch_chunk(&agent, &source, start, end) {
             Some(fetched) if fetched.status == 206 => {
                 let done = fetched.body.is_empty();
                 let written = done || state.cache.write_all_at(&fetched.body, start).is_ok();
