@@ -23,7 +23,10 @@ use gtk::glib;
 use gtk::prelude::GestureSingleExt;
 use gtk::prelude::WidgetExt;
 
-use bigtube_core::player::{extract_stream_urls, StreamError, StreamSource, StreamUrls};
+use bigtube_core::player::{
+    extract_preview_from, preview_strategies, PreviewStrategy, StreamError, StreamSource,
+    StreamUrls,
+};
 use serde_json::json;
 
 use crate::i18n::tr;
@@ -252,6 +255,13 @@ pub struct Player {
     // skip a broken track (e.g. an expired URL that errors instead of ending
     // cleanly) without looping forever when every item fails.
     error_streak: Cell<usize>,
+    // Preview strategy that produced the current stream, so an access-block
+    // error from GStreamer can retry with the next strategy before warning
+    // the user. `None` for local files and while idle.
+    preview_strategy: Cell<Option<PreviewStrategy>>,
+    // True while a preview resolution thread is in flight; guards the
+    // access-block retry against duplicate bus errors.
+    preview_resolving: Cell<bool>,
     // Observable "current track" handle that result rows watch to highlight the
     // row being played.
     now_playing: NowPlaying,
@@ -721,6 +731,8 @@ pub fn build(
         index: Cell::new(0),
         paused_by_user: Cell::new(false),
         error_streak: Cell::new(0),
+        preview_strategy: Cell::new(None),
+        preview_resolving: Cell::new(false),
         now_playing: NowPlaying::new(),
         repeat_mode: Cell::new(RepeatMode::Off),
         _bus_watch: RefCell::new(None),
@@ -1190,6 +1202,12 @@ pub fn build(
                 gst::MessageView::Error(err) => {
                     let error = err.error().to_string();
                     tracing::error!("GStreamer error: {error}");
+                    // A refused stream (403/429) first retries the same item
+                    // with the next preview strategy; only when the chain is
+                    // exhausted does the user see the block warning.
+                    if is_access_block_error(&error) && p.retry_next_preview() {
+                        return glib::ControlFlow::Continue;
+                    }
                     if is_access_block_error(&error) {
                         (p.on_stream_error)(StreamError::AccessBlocked);
                     }
@@ -1391,6 +1409,8 @@ impl Player {
         self.ov_tot.set_text("--:--");
 
         if item.is_local {
+            self.preview_strategy.set(None);
+            self.preview_resolving.set(false);
             let shown_artist = if item.artist.is_empty() {
                 tr("Unknown Artist")
             } else {
@@ -1407,12 +1427,23 @@ impl Player {
             return;
         }
 
+        let first = preview_strategies(&item.url)[0];
+        self.resolve_preview(item, gen, first);
+    }
+
+    /// Resolve `item`'s preview stream starting at strategy `first` (the core
+    /// falls through to later strategies if extraction fails) and start
+    /// playback. Used both for a fresh item and for the access-block retry.
+    fn resolve_preview(self: &Rc<Self>, item: QueueItem, gen: u64, first: PreviewStrategy) {
+        self.preview_strategy.set(Some(first));
+        self.preview_resolving.set(true);
         self.artist_lbl.set_text(&tr("Buffering..."));
         self.set_loading(true);
-        let (tx, rx) = async_channel::bounded::<Result<StreamUrls, StreamError>>(1);
+        let (tx, rx) =
+            async_channel::bounded::<Result<(StreamUrls, PreviewStrategy), StreamError>>(1);
         let url_thread = item.url.clone();
         std::thread::spawn(move || {
-            let _ = tx.send_blocking(extract_stream_urls(&url_thread));
+            let _ = tx.send_blocking(extract_preview_from(&url_thread, first));
         });
 
         let this = self.clone();
@@ -1424,8 +1455,9 @@ impl Player {
             if this.token.load(Ordering::SeqCst) != gen {
                 return; // superseded
             }
+            this.preview_resolving.set(false);
             this.set_loading(false);
-            let resolved = match result {
+            let (resolved, strategy) = match result {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     this.stop();
@@ -1433,6 +1465,7 @@ impl Player {
                     return;
                 }
             };
+            this.preview_strategy.set(Some(strategy));
             this.start_stream(resolved);
             let shown_artist = if artist.is_empty() {
                 tr("Unknown Artist")
@@ -1441,6 +1474,35 @@ impl Player {
             };
             this.artist_lbl.set_text(&shown_artist);
         });
+    }
+
+    /// The current stream was refused (403/429). If another preview strategy
+    /// remains for this item, re-resolve with it and return true; the caller
+    /// then skips the block warning and the queue skip.
+    fn retry_next_preview(self: &Rc<Self>) -> bool {
+        if self.preview_resolving.get() {
+            return false;
+        }
+        let item = {
+            let q = self.queue.borrow();
+            match q.get(self.index.get()) {
+                Some(it) if !it.is_local => it.clone(),
+                _ => return false,
+            }
+        };
+        let Some(next) = self
+            .preview_strategy
+            .get()
+            .and_then(|strategy| strategy.next(&item.url))
+        else {
+            return false;
+        };
+        tracing::warn!("preview stream refused; retrying with {next:?}");
+        // Stop the refused stream and invalidate anything in flight.
+        let gen = self.token.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.pipeline.set_state(gst::State::Null);
+        self.resolve_preview(item, gen, next);
+        true
     }
 
     /// Toggle the buffering spinner (replaces the play button while loading).
@@ -1897,6 +1959,8 @@ impl Player {
         self.index.set(0);
         // Clear the highlight: nothing is playing anymore.
         self.now_playing.set_url("");
+        self.preview_strategy.set(None);
+        self.preview_resolving.set(false);
         self.paused_by_user.set(false);
         self.showing_frames.set(false);
         self.set_loading(false);
