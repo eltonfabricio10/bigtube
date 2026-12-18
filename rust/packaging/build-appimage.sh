@@ -116,6 +116,14 @@ for lib in libwayland-client.so.0; do
   fi
 done
 
+# Build the linux-dmabuf v6 workaround interposer (see appimage-wlfix.c):
+# the bundled GTK (< 4.20) segfaults in gtk_init on compositors offering
+# zwp_linux_dmabuf_v1 v6. The AppRun hook below LD_PRELOADs it.
+script_dir=$(cd "$(dirname "$0")" && pwd)
+cc -shared -fPIC -O2 -o "$appdir/usr/lib/bigtube-wlfix.so" \
+  "$script_dir/appimage-wlfix.c" -ldl
+echo "built bigtube-wlfix.so"
+
 # Bundle the Adwaita icon theme. linuxdeploy doesn't bundle icon themes, so a
 # libadwaita app loses its symbolic icons (window controls, etc.) on hosts that
 # don't ship Adwaita. Copy it (and a hicolor index) into the AppDir.
@@ -144,6 +152,8 @@ export GST_PLUGIN_PATH_1_0="\$APPDIR/${plugin_rel}"
 # renders broken/ugly. Unset it so libadwaita styles natively (it still picks up
 # light/dark from the desktop portal, which the gtk hook already queried).
 unset GTK_THEME
+# Cap the linux-dmabuf bind at v5 for the bundled GTK (appimage-wlfix.c).
+export LD_PRELOAD="\$APPDIR/usr/lib/bigtube-wlfix.so\${LD_PRELOAD:+:\$LD_PRELOAD}"
 EOF
 # Make sure the hook is sourced by AppRun.
 if ! grep -q zz-bigtube-fixup "$appdir/AppRun"; then
