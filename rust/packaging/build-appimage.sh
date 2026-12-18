@@ -124,6 +124,41 @@ cc -shared -fPIC -O2 -o "$appdir/usr/lib/bigtube-wlfix.so" \
   "$script_dir/appimage-wlfix.c" -ldl
 echo "built bigtube-wlfix.so"
 
+# Bundle the WebP pixbuf loader. The trixie gdk-pixbuf decodes JPEG/PNG
+# built in but has no WebP decoder, and most YouTube covers arrive as
+# WebP -- in the AppImage they silently failed to decode and rows showed
+# no cover (measured 2026-12-18). The app now also rewrites cover URLs
+# to JPEG, but shipping the decoder makes WebP work everywhere else too.
+webp_loader=$(find /usr/lib /usr/lib64 /lib /lib64 \
+  -name 'libpixbufloader-webp.so' -print -quit 2>/dev/null)
+if [ -z "$webp_loader" ] && command -v apt-get >/dev/null 2>&1; then
+  apt-get install -y --no-install-recommends webp-pixbuf-loader >/dev/null 2>&1 || true
+  webp_loader=$(find /usr/lib /usr/lib64 /lib /lib64 \
+    -name 'libpixbufloader-webp.so' -print -quit 2>/dev/null)
+fi
+if [ -n "$webp_loader" ]; then
+  loaders_dir="$appdir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+  mkdir -p "$loaders_dir"
+  cp -f --no-preserve=mode "$(readlink -f "$webp_loader")" "$loaders_dir/"
+  for lib in libwebp.so.7 libwebpmux.so.3 libwebpdemux.so.2; do
+    src=$(find /usr/lib /usr/lib64 /lib /lib64 -name "$lib" -print -quit 2>/dev/null)
+    [ -n "$src" ] && cp -f --no-preserve=mode "$(readlink -f "$src")" "$appdir/usr/lib/$lib"
+  done
+  cache="$appdir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+  if [ -f "$cache" ] && ! grep -q 'libpixbufloader-webp' "$cache"; then
+    cat >> "$cache" <<'CACHE'
+"libpixbufloader-webp.so"
+"webp" 5 "gdk-pixbuf" "WebP" "LGPL"
+"image/webp" ""
+"webp" ""
+"RIFF    WEBP" "xxxx    xxxx" 100
+CACHE
+  fi
+  echo "bundled WebP pixbuf loader from $webp_loader"
+else
+  echo "WARNING: libpixbufloader-webp.so not found; WebP covers will not decode" >&2
+fi
+
 # Bundle the Adwaita icon theme. linuxdeploy doesn't bundle icon themes, so a
 # libadwaita app loses its symbolic icons (window controls, etc.) on hosts that
 # don't ship Adwaita. Copy it (and a hicolor index) into the AppDir.
