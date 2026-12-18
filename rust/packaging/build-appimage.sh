@@ -99,6 +99,23 @@ echo "  restored $restored objects"
 # clean instead of relying on the scanner to blacklist it.
 find "$appdir/usr/lib" -name 'libgstladspa.so' -delete 2>/dev/null || true
 
+# Bundle libwayland-client from the build system. linuxdeploy excludes it
+# (it is on the AppImage excludelist as a host library), but the bundled
+# GTK 4.18 then talks to the host's much newer libwayland-client through
+# the bundled libffi and segfaults in gtk_init on current Arch/Wayland
+# hosts (measured 2026-12-18, BigTube 2.4.58/2.4.59). Shipping the client
+# library that matches the bundled GTK keeps the whole stack one vintage;
+# the protocol itself is stable across versions.
+for lib in libwayland-client.so.0; do
+  src=$(find /usr/lib /usr/lib64 /lib /lib64 -name "$lib" -print -quit 2>/dev/null)
+  if [ -n "$src" ]; then
+    cp -f --no-preserve=mode "$(readlink -f "$src")" "$appdir/usr/lib/$lib"
+    echo "bundled $lib from $src"
+  else
+    echo "WARNING: $lib not found on build system; AppImage may crash on Wayland" >&2
+  fi
+done
+
 # Bundle the Adwaita icon theme. linuxdeploy doesn't bundle icon themes, so a
 # libadwaita app loses its symbolic icons (window controls, etc.) on hosts that
 # don't ship Adwaita. Copy it (and a hicolor index) into the AppDir.
