@@ -197,7 +197,7 @@ pub struct Player {
     btn_fwd10: gtk::Button,
     btn_stop: gtk::Button,
     spinner: gtk::DrawingArea,
-    scale: gtk::Scale,
+    scale: gtk::ProgressBar,
     time_cur: gtk::Label,
     time_tot: gtk::Label,
     thumb_stack: gtk::Stack,
@@ -228,7 +228,7 @@ pub struct Player {
     ov_return: gtk::Button,
     ov_close: gtk::Button,
     ov_fs: gtk::Button,
-    ov_scale: gtk::Scale,
+    ov_scale: gtk::ProgressBar,
     ov_cur: gtk::Label,
     ov_tot: gtk::Label,
     ov_volume: gtk::MenuButton,
@@ -245,12 +245,10 @@ pub struct Player {
     // the popup's own surface (no window motion), so the auto-hide must NOT fire
     // and pull the bar — and the slider — out from under the user.
     ov_menu_open: Cell<bool>,
-    seeking: Rc<Cell<bool>>,
     // Bumped on each seek-bar movement; only the last scheduled seek fires,
     // so dragging the thumb does not flush-seek the pipeline dozens of
     // times (measured 2026-12-18: the thumb bounced straight back, the
     // pipeline errored and the player skipped to the next track).
-    seek_gen: Cell<u64>,
     duration: Rc<Cell<f64>>,
     token: Arc<AtomicU64>,
     thumb_token: Arc<AtomicU64>,
@@ -404,10 +402,10 @@ pub fn build(
 
     let ov_cur = gtk::Label::new(Some("--:--"));
     ov_cur.add_css_class("numeric");
-    let ov_scale = gtk::Scale::new(gtk::Orientation::Horizontal, None::<&gtk::Adjustment>);
-    ov_scale.set_range(0.0, 1.0);
+    // Progress only, no thumb: far seeks through the preview proxy are
+    // unreliable, so position changes go through the ±10s buttons.
+    let ov_scale = gtk::ProgressBar::new();
     ov_scale.set_hexpand(true);
-    ov_scale.set_draw_value(false);
     ov_scale.set_valign(gtk::Align::Center);
     let ov_tot = gtk::Label::new(Some("--:--"));
     ov_tot.add_css_class("numeric");
@@ -621,10 +619,9 @@ pub fn build(
     // Seek bar with time labels.
     let time_cur = gtk::Label::new(Some("--:--"));
     time_cur.add_css_class("numeric");
-    let scale = gtk::Scale::new(gtk::Orientation::Horizontal, None::<&gtk::Adjustment>);
-    scale.set_range(0.0, 1.0);
+    let scale = gtk::ProgressBar::new();
     scale.set_hexpand(true);
-    scale.set_draw_value(false);
+    scale.set_valign(gtk::Align::Center);
     let time_tot = gtk::Label::new(Some("--:--"));
     time_tot.add_css_class("numeric");
     let progress_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -748,8 +745,6 @@ pub fn build(
         autohide_gen: Cell::new(0),
         suppress_motion: Cell::new(false),
         ov_menu_open: Cell::new(false),
-        seeking: Rc::new(Cell::new(false)),
-        seek_gen: Cell::new(0),
         duration: Rc::new(Cell::new(0.0)),
         token: Arc::new(AtomicU64::new(0)),
         thumb_token: Arc::new(AtomicU64::new(0)),
@@ -1079,22 +1074,6 @@ pub fn build(
             }
         });
     }
-    // Seek.
-    {
-        let p = player.clone();
-        scale.connect_change_value(move |_, _, value| {
-            p.request_seek(value);
-            glib::Propagation::Proceed
-        });
-    }
-    // Overlay seek bar mirrors the bottom one.
-    {
-        let p = player.clone();
-        ov_scale.connect_change_value(move |_, _, value| {
-            p.request_seek(value);
-            glib::Propagation::Proceed
-        });
-    }
     // Overlay transport buttons drive the same player.
     {
         let p = player.clone();
@@ -1419,10 +1398,10 @@ impl Player {
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
         self.duration.set(0.0);
-        self.scale.set_value(0.0);
+        self.scale.set_fraction(0.0);
         self.time_cur.set_text(&fmt_time(0.0));
         self.time_tot.set_text("--:--");
-        self.ov_scale.set_value(0.0);
+        self.ov_scale.set_fraction(0.0);
         self.ov_cur.set_text(&fmt_time(0.0));
         self.ov_tot.set_text("--:--");
 
@@ -1965,8 +1944,8 @@ impl Player {
         self.set_loading(false);
         let _ = self.pipeline.set_state(gst::State::Null);
         self.set_play_icon("bigtube-media-playback-start-symbolic");
-        self.scale.set_value(0.0);
-        self.ov_scale.set_value(0.0);
+        self.scale.set_fraction(0.0);
+        self.ov_scale.set_fraction(0.0);
         self.time_cur.set_text("--:--");
         self.time_tot.set_text("--:--");
         self.ov_cur.set_text("--:--");
@@ -1981,12 +1960,6 @@ impl Player {
         self.set_controls_enabled(false);
     }
 
-    /// Seek to `frac` of the duration, debounced: dragging the thumb
-    /// fires change-value continuously, and flush-seeking on every event
-    /// hammered the pipeline (and the preview proxy) until it errored
-    /// and skipped tracks. Only the final position seeks, 350 ms after
-    /// the thumb settles; `seeking` stays true meanwhile so the position
-    /// timer does not fight the thumb.
     /// Jump `delta` seconds from the current position. Short jumps land
     /// inside the already-downloaded cache, unlike a seek-bar drag to a
     /// far position.
@@ -2007,35 +1980,7 @@ impl Player {
         }
     }
 
-    fn request_seek(self: &Rc<Self>, frac: f64) {
-        let dur = self.duration.get();
-        if dur <= 0.0 {
-            return;
-        }
-        self.seeking.set(true);
-        let gen = self.seek_gen.get().wrapping_add(1);
-        self.seek_gen.set(gen);
-        let p = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(350), move || {
-            if p.seek_gen.get() != gen {
-                return; // a newer movement superseded this one
-            }
-            let secs = (frac * dur).max(0.0);
-            match p.pipeline.seek_simple(
-                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                gst::ClockTime::from_seconds(secs as u64),
-            ) {
-                Ok(()) => tracing::debug!("seek to {secs:.0}s ok"),
-                Err(error) => tracing::warn!("seek to {secs:.0}s failed: {error}"),
-            }
-            p.seeking.set(false);
-        });
-    }
-
     fn update_position(&self) {
-        if self.seeking.get() {
-            return;
-        }
         // Nothing playing → skip the position/duration queries. current_state()
         // is a cheap cached read (no blocking pipeline query), so the 500ms tick
         // costs almost nothing while idle.
@@ -2059,10 +2004,10 @@ impl Player {
             let cur = fmt_time(pos);
             // Right label counts the remaining time down (e.g. "-12:34").
             let remaining = format!("-{}", fmt_time((dur - pos).max(0.0)));
-            self.scale.set_value(frac);
+            self.scale.set_fraction(frac);
             self.time_cur.set_text(&cur);
             self.time_tot.set_text(&remaining);
-            self.ov_scale.set_value(frac);
+            self.ov_scale.set_fraction(frac);
             self.ov_cur.set_text(&cur);
             self.ov_tot.set_text(&remaining);
         }
