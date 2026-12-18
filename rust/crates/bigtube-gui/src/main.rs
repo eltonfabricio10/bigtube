@@ -77,13 +77,10 @@ fn main() {
 
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {
-        // Silence libadwaita's "gtk-application-prefer-dark-theme is unsupported"
-        // warning: many desktops set that in ~/.config/gtk-4.0/settings.ini, but
-        // we drive dark/light via AdwStyleManager. Reset the legacy flag so the
-        // two don't fight (and the warning doesn't spam the log).
-        if let Some(settings) = gtk::Settings::default() {
-            settings.set_gtk_application_prefer_dark_theme(false);
-        }
+        // Dark/light is driven via AdwStyleManager; the legacy
+        // gtk-application-prefer-dark-theme flag is left alone (touching
+        // it warns on newer GTK: "Use GtkSettings:gtk-interface-color-scheme
+        // instead", measured 2026-12-18).
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::IconTheme::for_display(&display)
                 .add_resource_path("/io/github/eltonfabricio10/bigtube/icons");

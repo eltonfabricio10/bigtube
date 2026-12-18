@@ -617,12 +617,14 @@ pub fn build(
     spinner.set_visible(false);
     let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 5);
     button_box.set_halign(gtk::Align::Center);
+    // Symmetric transport: stop sits outside the prev/-10/play/+10/next
+    // group so it does not break the mirror around play.
+    button_box.append(&btn_stop);
     button_box.append(&btn_prev);
     button_box.append(&btn_back10);
     button_box.append(&btn_play);
     button_box.append(&spinner);
     button_box.append(&btn_fwd10);
-    button_box.append(&btn_stop);
     button_box.append(&btn_next);
 
     // Seek bar with time labels.
@@ -2006,7 +2008,7 @@ impl Player {
         ) {
             Ok(()) => tracing::debug!("seek to {target:.0}s ok"),
             Err(error) if !self.on_cache_files.get() => {
-                tracing::warn!("seek refused ({error}); swapping to cache files");
+                tracing::info!("seek refused ({error}); swapping to cache files");
                 self.swap_to_cache_files(target);
             }
             Err(error) => tracing::warn!("seek to {target:.0}s failed: {error}"),
@@ -2071,7 +2073,7 @@ impl Player {
                 gst::ClockTime::from_seconds(target as u64),
             ) {
                 Ok(()) => {
-                    tracing::warn!("seek to {target:.0}s on cache files ok");
+                    tracing::info!("seek to {target:.0}s on cache files ok");
                     glib::ControlFlow::Break
                 }
                 Err(error) if attempts < 10 => {
