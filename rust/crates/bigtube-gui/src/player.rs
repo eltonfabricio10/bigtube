@@ -193,6 +193,8 @@ pub struct Player {
     btn_play: gtk::Button,
     btn_prev: gtk::Button,
     btn_next: gtk::Button,
+    btn_back10: gtk::Button,
+    btn_fwd10: gtk::Button,
     btn_stop: gtk::Button,
     spinner: gtk::DrawingArea,
     scale: gtk::Scale,
@@ -221,6 +223,8 @@ pub struct Player {
     ov_prev: gtk::Button,
     ov_play: gtk::Button,
     ov_next: gtk::Button,
+    ov_back10: gtk::Button,
+    ov_fwd10: gtk::Button,
     ov_return: gtk::Button,
     ov_close: gtk::Button,
     ov_fs: gtk::Button,
@@ -373,6 +377,8 @@ pub fn build(
     let ov_prev = gtk::Button::from_icon_name("bigtube-media-skip-backward-symbolic");
     let ov_play = gtk::Button::from_icon_name("bigtube-media-playback-start-symbolic");
     let ov_next = gtk::Button::from_icon_name("bigtube-media-skip-forward-symbolic");
+    let ov_back10 = gtk::Button::from_icon_name("bigtube-media-seek-backward-10-symbolic");
+    let ov_fwd10 = gtk::Button::from_icon_name("bigtube-media-seek-forward-10-symbolic");
     let ov_return = gtk::Button::from_icon_name("bigtube-view-restore-symbolic");
     let ov_close = gtk::Button::from_icon_name("window-close-symbolic");
     let ov_fs = gtk::Button::from_icon_name("bigtube-view-fullscreen-symbolic");
@@ -381,6 +387,8 @@ pub fn build(
         (&ov_prev, tr("Previous")),
         (&ov_play, tr("Play/Pause")),
         (&ov_next, tr("Next")),
+        (&ov_back10, tr("Back 10 seconds")),
+        (&ov_fwd10, tr("Forward 10 seconds")),
         (&ov_return, tr("Return to BigTube")),
         (&ov_close, tr("Close Picture-in-Picture")),
         (&ov_fs, tr("Fullscreen")),
@@ -419,7 +427,9 @@ pub fn build(
     ov_box.set_margin_bottom(10);
     ov_box.set_margin_top(2);
     ov_box.append(&ov_prev);
+    ov_box.append(&ov_back10);
     ov_box.append(&ov_play);
+    ov_box.append(&ov_fwd10);
     ov_box.append(&ov_next);
     ov_box.append(&ov_return);
     ov_box.append(&ov_close);
@@ -579,6 +589,16 @@ pub fn build(
     btn_stop.set_focus_on_click(false);
     btn_stop.set_tooltip_text(Some(&tr("Stop")));
     crate::app::a11y_label(&btn_stop, &tr("Stop"));
+    let btn_back10 = gtk::Button::from_icon_name("bigtube-media-seek-backward-10-symbolic");
+    btn_back10.add_css_class("flat");
+    btn_back10.set_focus_on_click(false);
+    btn_back10.set_tooltip_text(Some(&tr("Back 10 seconds")));
+    crate::app::a11y_label(&btn_back10, &tr("Back 10 seconds"));
+    let btn_fwd10 = gtk::Button::from_icon_name("bigtube-media-seek-forward-10-symbolic");
+    btn_fwd10.add_css_class("flat");
+    btn_fwd10.set_focus_on_click(false);
+    btn_fwd10.set_tooltip_text(Some(&tr("Forward 10 seconds")));
+    crate::app::a11y_label(&btn_fwd10, &tr("Forward 10 seconds"));
     let btn_next = gtk::Button::from_icon_name("bigtube-media-skip-forward-symbolic");
     btn_next.add_css_class("flat");
     btn_next.set_focus_on_click(false);
@@ -591,8 +611,10 @@ pub fn build(
     let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 5);
     button_box.set_halign(gtk::Align::Center);
     button_box.append(&btn_prev);
+    button_box.append(&btn_back10);
     button_box.append(&btn_play);
     button_box.append(&spinner);
+    button_box.append(&btn_fwd10);
     button_box.append(&btn_stop);
     button_box.append(&btn_next);
 
@@ -686,6 +708,8 @@ pub fn build(
         btn_play: btn_play.clone(),
         btn_prev: btn_prev.clone(),
         btn_next: btn_next.clone(),
+        btn_back10: btn_back10.clone(),
+        btn_fwd10: btn_fwd10.clone(),
         btn_stop: btn_stop.clone(),
         spinner: spinner.clone(),
         scale: scale.clone(),
@@ -710,6 +734,8 @@ pub fn build(
         ov_prev: ov_prev.clone(),
         ov_play: ov_play.clone(),
         ov_next: ov_next.clone(),
+        ov_back10: ov_back10.clone(),
+        ov_fwd10: ov_fwd10.clone(),
         ov_return: ov_return.clone(),
         ov_close: ov_close.clone(),
         ov_fs: ov_fs.clone(),
@@ -870,6 +896,23 @@ pub fn build(
     {
         let p = player.clone();
         btn_next.connect_clicked(move |_| p.next());
+    }
+    // Back / forward 10 seconds.
+    {
+        let p = player.clone();
+        btn_back10.connect_clicked(move |_| p.seek_relative(-10.0));
+    }
+    {
+        let p = player.clone();
+        btn_fwd10.connect_clicked(move |_| p.seek_relative(10.0));
+    }
+    {
+        let p = player.clone();
+        ov_back10.connect_clicked(move |_| p.seek_relative(-10.0));
+    }
+    {
+        let p = player.clone();
+        ov_fwd10.connect_clicked(move |_| p.seek_relative(10.0));
     }
     // Volume + mute → audio output, mirrored between the bottom bar and the
     // video-window overlay. A shared guard stops the mirrored `set_value` /
@@ -1839,6 +1882,10 @@ impl Player {
     /// Enable/disable all transport controls (idle = nothing playing).
     fn set_controls_enabled(&self, on: bool) {
         self.btn_play.set_sensitive(on);
+        self.btn_back10.set_sensitive(on);
+        self.btn_fwd10.set_sensitive(on);
+        self.ov_back10.set_sensitive(on);
+        self.ov_fwd10.set_sensitive(on);
         self.btn_stop.set_sensitive(on);
         self.scale.set_sensitive(on);
         self.volume.set_sensitive(on);
@@ -1940,6 +1987,26 @@ impl Player {
     /// and skipped tracks. Only the final position seeks, 350 ms after
     /// the thumb settles; `seeking` stays true meanwhile so the position
     /// timer does not fight the thumb.
+    /// Jump `delta` seconds from the current position. Short jumps land
+    /// inside the already-downloaded cache, unlike a seek-bar drag to a
+    /// far position.
+    fn seek_relative(self: &Rc<Self>, delta: f64) {
+        let pos = self
+            .pipeline
+            .query_position::<gst::ClockTime>()
+            .map(|t| t.seconds() as f64)
+            .unwrap_or(0.0);
+        let dur = self.duration.get();
+        let target = (pos + delta).clamp(0.0, if dur > 0.0 { dur } else { pos + delta });
+        match self.pipeline.seek_simple(
+            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+            gst::ClockTime::from_seconds(target as u64),
+        ) {
+            Ok(()) => tracing::debug!("seek {delta:+.0}s to {target:.0}s ok"),
+            Err(error) => tracing::warn!("seek {delta:+.0}s failed: {error}"),
+        }
+    }
+
     fn request_seek(self: &Rc<Self>, frac: f64) {
         let dur = self.duration.get();
         if dur <= 0.0 {
