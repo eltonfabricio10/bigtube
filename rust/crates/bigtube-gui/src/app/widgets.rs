@@ -63,18 +63,95 @@ pub(crate) fn page_header_trailing(
     cb.upcast()
 }
 
-pub(crate) fn make_spinner(size: i32, margins: [i32; 4], spinning: bool) -> gtk::Spinner {
-    let spinner = gtk::Spinner::new();
+/// Milliseconds per spinner revolution.
+const SPINNER_PERIOD_MS: f64 = 700.0;
+
+/// A spinner drawn by hand instead of `gtk::Spinner`.
+///
+/// GTK 4.24's GtkSpinner is an animated SVG paintable that pauses on unmap
+/// and does not resume when the same widget is shown again — the player's
+/// buffering spinner turned once and froze — and its speed is not reliably
+/// controllable from CSS. Drawing the arc ourselves, driven by the frame
+/// clock, spins at a fixed pace and survives any number of hide/show cycles.
+/// Start/stop with [`spinner_start`]/[`spinner_stop`]; a stopped spinner
+/// draws nothing.
+pub(crate) fn make_spinner(size: i32, margins: [i32; 4], spinning: bool) -> gtk::DrawingArea {
+    let spinner = gtk::DrawingArea::new();
     spinner.add_css_class("bigtube-spinner");
     spinner.set_size_request(size, size);
     spinner.set_margin_top(margins[0]);
     spinner.set_margin_start(margins[1]);
     spinner.set_margin_bottom(margins[2]);
     spinner.set_margin_end(margins[3]);
+    spinner.set_draw_func(|area, cr, width, height| {
+        if !area.has_css_class("spinning") {
+            return;
+        }
+        let (width, height) = (f64::from(width), f64::from(height));
+        let radius = (width.min(height) / 2.0) - (width.min(height) / 10.0);
+        let line_width = (width.min(height) / 8.0).max(2.0);
+        // Angle from the frame clock, so every spinner turns in sync and
+        // the pace never depends on how often redraws happen.
+        let now_ms = area
+            .frame_clock()
+            .map(|clock| clock.frame_time() as f64 / 1000.0)
+            .unwrap_or(0.0);
+        let angle = (now_ms % SPINNER_PERIOD_MS) / SPINNER_PERIOD_MS * std::f64::consts::TAU;
+        let color = area.color();
+        // Faint full ring under a bright arc, like AdwSpinner.
+        cr.set_line_width(line_width);
+        cr.set_source_rgba(
+            f64::from(color.red()),
+            f64::from(color.green()),
+            f64::from(color.blue()),
+            0.18,
+        );
+        cr.arc(
+            width / 2.0,
+            height / 2.0,
+            radius,
+            0.0,
+            std::f64::consts::TAU,
+        );
+        let _ = cr.stroke();
+        cr.set_source_rgba(
+            f64::from(color.red()),
+            f64::from(color.green()),
+            f64::from(color.blue()),
+            f64::from(color.alpha()),
+        );
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.arc(
+            width / 2.0,
+            height / 2.0,
+            radius,
+            angle,
+            angle + std::f64::consts::TAU * 0.75,
+        );
+        let _ = cr.stroke();
+    });
+    // Redraw every frame while spinning; tick callbacks only run while the
+    // widget is mapped, so a hidden spinner costs nothing.
+    spinner.add_tick_callback(|area, _clock| {
+        if area.has_css_class("spinning") {
+            area.queue_draw();
+        }
+        gtk::glib::ControlFlow::Continue
+    });
     if spinning {
-        spinner.start();
+        spinner_start(&spinner);
     }
     spinner
+}
+
+pub(crate) fn spinner_start(spinner: &gtk::DrawingArea) {
+    spinner.add_css_class("spinning");
+    spinner.queue_draw();
+}
+
+pub(crate) fn spinner_stop(spinner: &gtk::DrawingArea) {
+    spinner.remove_css_class("spinning");
+    spinner.queue_draw();
 }
 
 /// A centered spinner + label, used as a loading stack page.

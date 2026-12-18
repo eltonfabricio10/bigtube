@@ -175,7 +175,7 @@ struct AppState {
     conv_cancel: RefCell<Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
     conv_threads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     player: RefCell<Option<Rc<crate::player::Player>>>,
-    busy_spinner: RefCell<gtk::Spinner>,
+    busy_spinner: RefCell<gtk::DrawingArea>,
     busy_card: gtk::Box,
     // Centered "busy" card (spinner + message) shown over the whole window
     // during a background fetch, instead of a header spinner + bottom toast.
@@ -263,7 +263,7 @@ impl AppState {
         let starting = self.busy_count.get() == 0;
         if starting {
             let mut spinner = self.busy_spinner.borrow_mut();
-            spinner.stop();
+            widgets::spinner_stop(&spinner);
             self.busy_card.remove(&*spinner);
 
             let fresh_spinner = widgets::make_spinner(54, [34, 64, 0, 64], false);
@@ -273,7 +273,7 @@ impl AppState {
         self.busy_count.set(self.busy_count.get() + 1);
         self.busy_overlay.set_visible(true);
         if starting {
-            self.busy_spinner.borrow().start();
+            widgets::spinner_start(&self.busy_spinner.borrow());
         }
     }
 
@@ -281,7 +281,7 @@ impl AppState {
         let n = (self.busy_count.get() - 1).max(0);
         self.busy_count.set(n);
         if n == 0 {
-            self.busy_spinner.borrow().stop();
+            widgets::spinner_stop(&self.busy_spinner.borrow());
             self.busy_overlay.set_visible(false);
         }
     }

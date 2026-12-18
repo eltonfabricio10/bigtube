@@ -194,7 +194,7 @@ pub struct Player {
     btn_prev: gtk::Button,
     btn_next: gtk::Button,
     btn_stop: gtk::Button,
-    spinner: gtk::Spinner,
+    spinner: gtk::DrawingArea,
     scale: gtk::Scale,
     time_cur: gtk::Label,
     time_tot: gtk::Label,
@@ -1458,9 +1458,9 @@ impl Player {
         self.btn_play.set_visible(!loading);
         self.spinner.set_visible(loading);
         if loading {
-            self.spinner.start();
+            crate::app::widgets::spinner_start(&self.spinner);
         } else {
-            self.spinner.stop();
+            crate::app::widgets::spinner_stop(&self.spinner);
         }
     }
 

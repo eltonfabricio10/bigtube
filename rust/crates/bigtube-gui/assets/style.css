@@ -1085,12 +1085,10 @@ button:focus:not(:focus-visible) {
     border: 1px solid alpha(var(--bigtube-accent), 0.45);
     box-shadow: 0 3px 16px alpha(black, 0.45);
 }
-/* Tint the native GTK spinner with the active accent color. */
-.busy-card spinner {
+/* The hand-drawn spinner (see widgets::make_spinner) takes its color
+   from CSS; tint it with the active accent color. */
+.bigtube-spinner {
     color: var(--bigtube-accent);
-}
-spinner.bigtube-spinner {
-    animation-duration: 500ms;
 }
 /* Message text follows the theme's window foreground (explicit so a title-*
    style class can't override it). */
