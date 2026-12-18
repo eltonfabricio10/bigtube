@@ -289,17 +289,14 @@ fn fetch_chunk_once(source: &StreamSource, start: u64, end: u64) -> Option<Upstr
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
         .build();
-    let mut request = agent
+    // Deliberately no forwarded headers: measured 2026-12-18, replaying
+    // yt-dlp's http_headers (visionos User-Agent, Accept, Accept-Language,
+    // Sec-Fetch-Mode) makes googlevideo cut the stream with 403 after
+    // 2 MiB, while the same sequential bounded ranges without them are
+    // served whole. The signed URL carries its own authorization.
+    let request = agent
         .get(&source.url)
         .set("Range", &format!("bytes={start}-{end}"));
-    for (name, value) in &source.headers {
-        // The proxy owns Range; forwarding the client's copy (or a stale
-        // Host) would break the bounded-range translation.
-        if name.eq_ignore_ascii_case("range") || name.eq_ignore_ascii_case("host") {
-            continue;
-        }
-        request = request.set(name, value);
-    }
     match request.call() {
         Ok(response) => {
             let status = response.status();
