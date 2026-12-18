@@ -679,7 +679,27 @@ pub(crate) fn spawn_thumb_job(job: impl FnOnce() + Send + 'static) {
     let _ = tx.send(Box::new(job));
 }
 
+/// Rewrite a WebP thumbnail URL to its JPEG twin. The AppImage's bundled
+/// gdk-pixbuf has no WebP decoder (measured 2026-12-18: 169 of 176 cached
+/// covers were WebP and silently failed to decode, so rows showed no
+/// cover), while JPEG is built in. YouTube serves the same frame as JPEG
+/// under /vi/ instead of /vi_webp/, and googleusercontent drops WebP when
+/// the `-rw` flag is removed from the size suffix.
+fn jpeg_thumb_url(url: &str) -> String {
+    if url.contains("ytimg.com/vi_webp/") {
+        return url
+            .replace("ytimg.com/vi_webp/", "ytimg.com/vi/")
+            .replace(".webp", ".jpg");
+    }
+    if url.contains("googleusercontent.com") {
+        return url.replace("-rw", "");
+    }
+    url.to_string()
+}
+
 pub(crate) fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let normalized = jpeg_thumb_url(url);
+    let url = normalized.as_str();
     use std::io::Read;
     use std::sync::OnceLock;
 
