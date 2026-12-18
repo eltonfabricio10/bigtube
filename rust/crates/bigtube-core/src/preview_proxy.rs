@@ -13,11 +13,21 @@
 //! bytes back with correct `Content-Range`/`Content-Length`, so seeking in
 //! the timeline keeps working. An upstream refusal is passed through as-is,
 //! so the GUI still sees the 403 and can warn the user.
+//!
+//! GStreamer may open the same stream more than once (typefinding, then
+//! decoding), and googlevideo refuses chunks requested in parallel or out
+//! of order on one signed URL — measured 2026-12-17: the first preview
+//! after opening the app died on the second audio chunk. So upstream
+//! fetches are serialized through a shared chunk cache: each aligned
+//! 1 MiB chunk is fetched at most once, in order, and repeated reads
+//! (probes, seeks back) are served from memory. A refused chunk is
+//! retried briefly before giving up, since the refusal is transient.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +37,22 @@ use crate::player::StreamSource;
 /// head, mid-file and on direct seeks; much larger single ranges were not.
 const CHUNK: u64 = 1024 * 1024;
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
+/// Cap on cached chunks per stream; beyond it the cache is dropped and
+/// chunks are refetched on demand (a seek back still works, just slower).
+const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
+/// Attempts per upstream chunk before a refusal is passed through.
+const FETCH_ATTEMPTS: u32 = 3;
+
+/// State shared by every connection to one proxy: the chunk cache plus the
+/// stream metadata learned from the first upstream response. The mutex is
+/// held across upstream fetches, which serializes them per stream.
+#[derive(Default)]
+struct ProxyState {
+    total: Option<u64>,
+    content_type: Option<String>,
+    chunks: HashMap<u64, Arc<Vec<u8>>>,
+    cached_bytes: usize,
+}
 
 /// A running proxy for one upstream stream. Dropping it stops the listener;
 /// in-flight connections finish on their own (the pipeline is already gone
@@ -91,6 +117,7 @@ pub fn proxy_googlevideo(source: &StreamSource) -> Option<PreviewProxy> {
     let local_url = format!("http://127.0.0.1:{port}/{token}");
     let shutdown = Arc::new(AtomicBool::new(false));
     let upstream = source.clone();
+    let state = Arc::new(Mutex::new(ProxyState::default()));
     let thread_shutdown = shutdown.clone();
     let listener_thread = std::thread::spawn(move || {
         for connection in listener.incoming() {
@@ -99,8 +126,9 @@ pub fn proxy_googlevideo(source: &StreamSource) -> Option<PreviewProxy> {
             }
             let Ok(stream) = connection else { continue };
             let upstream = upstream.clone();
+            let state = state.clone();
             let token = token.clone();
-            std::thread::spawn(move || handle_connection(stream, &upstream, &token));
+            std::thread::spawn(move || handle_connection(stream, &upstream, &state, &token));
         }
     });
     Some(PreviewProxy {
@@ -179,7 +207,27 @@ struct UpstreamChunk {
     body: Vec<u8>,
 }
 
+/// Fetch one bounded chunk, retrying transient refusals (403/429/5xx and
+/// network errors) with a short backoff. A chunk that keeps refusing is
+/// returned as-is so the caller can pass the status through.
 fn fetch_chunk(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamChunk> {
+    let mut last = None;
+    for attempt in 0..FETCH_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
+        }
+        match fetch_chunk_once(source, start, end) {
+            Some(chunk) if chunk.status == 206 => return Some(chunk),
+            Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
+                last = Some(chunk)
+            }
+            other => return other,
+        }
+    }
+    last
+}
+
+fn fetch_chunk_once(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamChunk> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
@@ -242,7 +290,12 @@ fn respond_status(stream: &mut TcpStream, status: u16) {
     );
 }
 
-fn handle_connection(mut stream: TcpStream, source: &StreamSource, token: &str) {
+fn handle_connection(
+    mut stream: TcpStream,
+    source: &StreamSource,
+    state: &Mutex<ProxyState>,
+    token: &str,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let Some(request) = read_request(&mut stream) else {
         return;
@@ -253,21 +306,19 @@ fn handle_connection(mut stream: TcpStream, source: &StreamSource, token: &str) 
     }
     let (start, requested_end) = request.range.unwrap_or((0, None));
 
-    // First bounded chunk: also learns the total size from Content-Range.
-    let first_end = requested_end
-        .map(|end| end.min(start + CHUNK - 1))
-        .unwrap_or(start + CHUNK - 1);
-    let Some(first) = fetch_chunk(source, start, first_end) else {
-        respond_status(&mut stream, 502);
-        return;
+    // First chunk: also learns the total size from Content-Range.
+    let first = match cached_chunk(source, state, start / CHUNK) {
+        Ok(chunk) => chunk,
+        Err(status) => {
+            respond_status(&mut stream, status);
+            return;
+        }
     };
-    if first.status != 206 {
-        // Pass the refusal through untouched: the GUI turns a 403 here into
-        // the access-block warning.
-        respond_status(&mut stream, first.status);
-        return;
-    }
-    let Some(total) = first.total else {
+    let (total, content_type) = {
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        (state.total, state.content_type.clone())
+    };
+    let Some(total) = total else {
         respond_status(&mut stream, 502);
         return;
     };
@@ -287,7 +338,7 @@ fn handle_connection(mut stream: TcpStream, source: &StreamSource, token: &str) 
          Connection: close\r\n",
         final_end - start + 1
     );
-    if let Some(content_type) = &first.content_type {
+    if let Some(content_type) = &content_type {
         head.push_str(&format!("Content-Type: {content_type}\r\n"));
     }
     head.push_str("\r\n");
@@ -298,24 +349,65 @@ fn handle_connection(mut stream: TcpStream, source: &StreamSource, token: &str) 
     let mut position = start;
     let mut chunk = first;
     loop {
-        if stream.write_all(&chunk.body).is_err() {
-            return; // client went away (seek/stop): nothing more to do
+        let offset = (position % CHUNK) as usize;
+        let available = chunk.len().saturating_sub(offset);
+        let wanted = (final_end - position + 1) as usize;
+        let take = available.min(wanted);
+        if take == 0 || stream.write_all(&chunk[offset..offset + take]).is_err() {
+            return; // client went away (seek/stop), or upstream shrank
         }
-        position += chunk.body.len() as u64;
-        if position > final_end || chunk.body.is_empty() {
+        position += take as u64;
+        if position > final_end {
             return;
         }
-        let next_end = (position + CHUNK - 1).min(final_end);
-        match fetch_chunk(source, position, next_end) {
-            Some(next) if next.status == 206 && !next.body.is_empty() => chunk = next,
-            _ => {
+        match cached_chunk(source, state, position / CHUNK) {
+            Ok(next) => chunk = next,
+            Err(status) => {
                 // Truncated body: closing here surfaces as a stream error
                 // in GStreamer instead of a silent hang.
-                tracing::warn!("preview proxy upstream stopped at byte {position} of {total}");
+                tracing::warn!(
+                    "preview proxy upstream stopped at byte {position} of {total} (HTTP {status})"
+                );
                 return;
             }
         }
     }
+}
+
+/// The aligned 1 MiB chunk `index`, from cache or fetched upstream (at most
+/// once per proxy, serialized by the state lock). `Err(status)` carries the
+/// upstream refusal to pass through.
+fn cached_chunk(
+    source: &StreamSource,
+    state: &Mutex<ProxyState>,
+    index: u64,
+) -> Result<Arc<Vec<u8>>, u16> {
+    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(chunk) = state.chunks.get(&index) {
+        return Ok(chunk.clone());
+    }
+    let start = index * CHUNK;
+    let end = match state.total {
+        Some(total) if start >= total => return Err(416),
+        Some(total) => (start + CHUNK - 1).min(total - 1),
+        None => start + CHUNK - 1,
+    };
+    let fetched = fetch_chunk(source, start, end).ok_or(502u16)?;
+    if fetched.status != 206 {
+        return Err(fetched.status);
+    }
+    if state.total.is_none() {
+        state.total = fetched.total;
+        state.content_type = fetched.content_type;
+    }
+    let chunk = Arc::new(fetched.body);
+    if state.cached_bytes + chunk.len() > MAX_CACHE_BYTES {
+        state.chunks.clear();
+        state.cached_bytes = 0;
+    }
+    state.cached_bytes += chunk.len();
+    state.chunks.insert(index, chunk.clone());
+    Ok(chunk)
 }
 
 #[cfg(test)]
@@ -325,12 +417,15 @@ mod tests {
 
     /// Fake googlevideo: serves bounded ranges, refuses open ones with 403,
     /// exactly the behaviour measured on the real CDN.
-    fn fake_upstream(data: Vec<u8>) -> (String, JoinHandle<()>) {
+    fn fake_upstream(data: Vec<u8>) -> (String, JoinHandle<()>, Arc<AtomicU64>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(AtomicU64::new(0));
+        let counter = requests.clone();
         let handle = std::thread::spawn(move || {
             for connection in listener.incoming() {
                 let Ok(mut stream) = connection else { continue };
+                counter.fetch_add(1, Ordering::SeqCst);
                 let data = data.clone();
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -380,7 +475,11 @@ mod tests {
                 });
             }
         });
-        (format!("http://127.0.0.1:{port}/videoplayback"), handle)
+        (
+            format!("http://127.0.0.1:{port}/videoplayback"),
+            handle,
+            requests,
+        )
     }
 
     fn http_get(url: &str, range: Option<&str>) -> (u16, Vec<(String, String)>, Vec<u8>) {
@@ -424,7 +523,7 @@ mod tests {
     }
 
     fn proxy_for(data: Vec<u8>) -> PreviewProxy {
-        let (url, _upstream) = fake_upstream(data);
+        let (url, _upstream, _requests) = fake_upstream(data);
         // The fake upstream is not a googlevideo host, so build the proxy
         // through the same code path with the host check bypassed by
         // temporarily pointing at the fake via a googlevideo-shaped URL is
@@ -439,6 +538,7 @@ mod tests {
             url,
             headers: Vec::new(),
         };
+        let state = Arc::new(Mutex::new(ProxyState::default()));
         let thread_shutdown = shutdown.clone();
         let listener_thread = std::thread::spawn(move || {
             for connection in listener.incoming() {
@@ -447,8 +547,9 @@ mod tests {
                 }
                 let Ok(stream) = connection else { continue };
                 let source = source.clone();
+                let state = state.clone();
                 let token = token.clone();
-                std::thread::spawn(move || handle_connection(stream, &source, &token));
+                std::thread::spawn(move || handle_connection(stream, &source, &state, &token));
             }
         });
         PreviewProxy {
@@ -492,6 +593,21 @@ mod tests {
             http_get(proxy.local_url(), Some(&format!("bytes={start}-")));
         assert_eq!(status, 206);
         assert_eq!(body, data[start..]);
+    }
+
+    #[test]
+    fn repeated_chunk_reads_come_from_cache() {
+        let data: Vec<u8> = (0..(2 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
+        let (url, _upstream, requests) = fake_upstream(data);
+        let source = StreamSource {
+            url,
+            headers: Vec::new(),
+        };
+        let state = Mutex::new(ProxyState::default());
+        let first = cached_chunk(&source, &state, 0).unwrap();
+        let again = cached_chunk(&source, &state, 0).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 
     #[test]
