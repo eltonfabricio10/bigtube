@@ -83,6 +83,13 @@ struct ProxyState {
     error: Option<u16>,
     /// Furthest chunk any client has asked for.
     requested_max: u64,
+    /// Chunks clients are blocked waiting for, with waiter counts. The
+    /// downloader serves these first, so a seek to the middle fetches
+    /// that chunk next instead of downloading everything before it
+    /// (measured 2026-12-18: seeking halfway through a long video
+    /// bounced back because the sequential download took minutes to
+    /// arrive there).
+    waiting: HashMap<u64, usize>,
 }
 
 struct Shared {
@@ -469,25 +476,33 @@ fn cached_chunk(state: &SharedState, index: u64) -> Result<Vec<u8>, u16> {
         let mut guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
         if index > guard.requested_max {
             guard.requested_max = index;
-            state.ready.notify_all();
         }
-        loop {
+        *guard.waiting.entry(index).or_insert(0) += 1;
+        state.ready.notify_all();
+        let result = loop {
             if let Some(len) = guard.chunks.get(&index) {
-                break *len;
+                break Ok(*len);
             }
             if let Some(total) = guard.total {
                 if index * CHUNK >= total {
-                    return Err(416);
+                    break Err(416);
                 }
             }
             if let Some(status) = guard.error {
-                return Err(status);
+                break Err(status);
             }
             if guard.finished {
-                return Err(502);
+                break Err(502);
             }
             guard = state.ready.wait(guard).unwrap_or_else(|e| e.into_inner());
+        };
+        if let Some(count) = guard.waiting.get_mut(&index) {
+            *count -= 1;
+            if *count == 0 {
+                guard.waiting.remove(&index);
+            }
         }
+        result?
     };
     let mut buf = vec![0u8; len];
     state
@@ -512,21 +527,59 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
         if shutdown.load(Ordering::SeqCst) {
             break;
         }
-        {
+        let total = {
             let mut guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
-            while index > guard.requested_max + DOWNLOAD_AHEAD_CHUNKS
-                && !shutdown.load(Ordering::SeqCst)
-            {
+            loop {
+                if shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                // A client blocked on a missing chunk wins: jump straight
+                // to it (seek), then keep going from there.
+                if let Some(waiting) = guard
+                    .waiting
+                    .keys()
+                    .filter(|i| !guard.chunks.contains_key(i))
+                    .min()
+                    .copied()
+                {
+                    index = waiting;
+                    break;
+                }
+                if guard.chunks.contains_key(&index) {
+                    index += 1;
+                    continue;
+                }
+                if let Some(total) = guard.total {
+                    if index * CHUNK >= total {
+                        // Past the end: backfill the lowest missing chunk
+                        // (a seek may have jumped over some), or finish
+                        // when the whole stream is cached.
+                        let missing = (0..total.div_ceil(CHUNK))
+                            .find(|i| !guard.chunks.contains_key(i));
+                        match missing {
+                            Some(missing) => index = missing,
+                            None => break,
+                        }
+                    }
+                }
+                if index <= guard.requested_max + DOWNLOAD_AHEAD_CHUNKS {
+                    break;
+                }
                 guard = state.ready.wait(guard).unwrap_or_else(|e| e.into_inner());
             }
             if shutdown.load(Ordering::SeqCst) {
                 break;
             }
-        }
-        let total = state.state.lock().unwrap_or_else(|e| e.into_inner()).total;
+            guard.total
+        };
         if let Some(total) = total {
             if index * CHUNK >= total {
-                break;
+                let guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
+                let complete = (0..total.div_ceil(CHUNK))
+                    .all(|i| guard.chunks.contains_key(&i));
+                if complete {
+                    break;
+                }
             }
         }
         let start = index * CHUNK;
