@@ -51,7 +51,12 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 /// probe counts as a read, so it still pulls the download to the end.
 const DOWNLOAD_AHEAD_CHUNKS: u64 = 8;
 /// Attempts per upstream chunk before a refusal is passed through.
-const FETCH_ATTEMPTS: u32 = 3;
+/// googlevideo intermittently answers 403 a few chunks into a long
+/// stream and then serves the same range again moments later (measured
+/// 2026-12-18 on an 83-minute video: cuts at 1-2 MiB, then the identical
+/// sequential requests succeeding), so retries back off over ~30 s
+/// instead of giving up inside a second and making the player skip.
+const FETCH_ATTEMPTS: u32 = 8;
 
 /// State shared by the downloader thread and every connection to one
 /// proxy: the chunk cache plus the stream metadata learned from the first
@@ -271,7 +276,8 @@ fn fetch_chunk(source: &StreamSource, start: u64, end: u64) -> Option<UpstreamCh
     let mut last = None;
     for attempt in 0..FETCH_ATTEMPTS {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
+            let backoff_ms = (500u64 << (attempt - 1)).min(8_000);
+            std::thread::sleep(Duration::from_millis(backoff_ms));
         }
         match fetch_chunk_once(source, start, end) {
             Some(chunk) if chunk.status == 206 => return Some(chunk),
