@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Icon from Tabler Icons (outline) "rewind-forward-10", MIT License.
+<!-- Icon from Tabler Icons (outline) "rotate-clockwise", MIT License, with +10 added.
      https://github.com/tabler/tabler-icons -->
 <svg height="16px" width="16px" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-    <g fill="none" stroke="#2e3436" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M17 9l3 -3l-3 -3"/>
-        <path d="M8 17.918a5.997 5.997 0 0 1 -5 -5.918a6 6 0 0 1 6 -6h11"/>
-        <path d="M12 14v6"/>
-        <path d="M15 15.5v3a1.5 1.5 0 0 0 3 0v-3a1.5 1.5 0 0 0 -3 0"/>
-    </g>
+    <path d="M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5" fill="none" stroke="#2e3436" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="12" y="13.2" text-anchor="middle" font-family="sans-serif" font-size="5.2" font-weight="bold" fill="#2e3436">+10</text>
 </svg>

@@ -1971,6 +1971,12 @@ impl Player {
             .unwrap_or(0.0);
         let dur = self.duration.get();
         let target = (pos + delta).clamp(0.0, if dur > 0.0 { dur } else { pos + delta });
+        let mut seeking = gst::query::Seeking::new(gst::Format::Time);
+        let seekable = self.pipeline.query(&mut seeking);
+        tracing::warn!(
+            "seek {delta:+.0}s from {pos:.0}s to {target:.0}s (duration {dur:.0}s, seekable query {seekable}: {:?})",
+            seeking.result()
+        );
         match self.pipeline.seek_simple(
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
             gst::ClockTime::from_seconds(target as u64),
