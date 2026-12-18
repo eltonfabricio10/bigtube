@@ -554,8 +554,8 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
                         // Past the end: backfill the lowest missing chunk
                         // (a seek may have jumped over some), or finish
                         // when the whole stream is cached.
-                        let missing = (0..total.div_ceil(CHUNK))
-                            .find(|i| !guard.chunks.contains_key(i));
+                        let missing =
+                            (0..total.div_ceil(CHUNK)).find(|i| !guard.chunks.contains_key(i));
                         match missing {
                             Some(missing) => index = missing,
                             None => break,
@@ -575,8 +575,7 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
         if let Some(total) = total {
             if index * CHUNK >= total {
                 let guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
-                let complete = (0..total.div_ceil(CHUNK))
-                    .all(|i| guard.chunks.contains_key(&i));
+                let complete = (0..total.div_ceil(CHUNK)).all(|i| guard.chunks.contains_key(&i));
                 if complete {
                     break;
                 }
