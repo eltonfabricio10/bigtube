@@ -457,6 +457,14 @@ a30c24f3-490f-424b-93d3-f1181380bc30
 
 ---
 
+## ⚖️ Uso responsable
+
+BigTube es una interfaz gráfica para `yt-dlp`, una herramienta de uso general. Existe para descargar y organizar contenido que tienes derecho a guardar: tus propios vídeos, material en dominio público, licencias abiertas (como Creative Commons) o contenido cuyo autor autoriza la descarga.
+
+BigTube **no** rompe DRM, no salta muros de pago ni inicios de sesión y no redistribuye el contenido de nadie. Descargar material protegido por derechos de autor sin permiso puede violar los términos de servicio de la plataforma de origen y la legislación aplicable: esa decisión, y la responsabilidad por ella, es de quien lo usa. Respeta a los creadores: cuando un contenido es el trabajo de alguien, la mejor forma de apoyarlo es verlo en los canales oficiales.
+
+---
+
 ## 📄 Licencia
 
 Este proyecto está bajo la licencia **MIT**. Consulta el archivo [LICENSE](LICENSE) para más detalles.

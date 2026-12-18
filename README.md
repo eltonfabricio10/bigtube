@@ -461,6 +461,14 @@ a30c24f3-490f-424b-93d3-f1181380bc30
 
 ---
 
+## ⚖️ Responsible use
+
+BigTube is a graphical interface for `yt-dlp`, a general-purpose tool. It exists to download and organize content you have the right to keep: your own videos, public-domain material, openly licensed content (such as Creative Commons), or content whose author allows downloading.
+
+BigTube does **not** break DRM, bypass paywalls or logins, or redistribute anyone's content. Downloading copyrighted material without permission may violate the source platform's terms of service and applicable law — that decision, and the responsibility for it, belongs to the user. Respect creators: when content is someone's work, the best way to support them is to watch it through official channels.
+
+---
+
 ## 📄 License
 
 This project is licensed under the **MIT** license. See the [LICENSE](LICENSE) file for more details.
