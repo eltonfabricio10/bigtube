@@ -58,6 +58,15 @@ const DOWNLOAD_AHEAD_CHUNKS: u64 = 8;
 /// instead of giving up inside a second and making the player skip.
 const FETCH_ATTEMPTS: u32 = 8;
 
+/// Serializes upstream chunk requests across every proxy. Measured
+/// 2026-12-18 on an 83-minute video: video and audio downloading in
+/// parallel are both refused with 403 after 1-2 MiB, a single stream
+/// alone is served whole, and alternating chunks one request at a time
+/// serves both. googlevideo accepts one in-flight range per client, so
+/// the two downloaders take turns; each chunk is a fraction of a second
+/// and playback reads from cache meanwhile.
+static UPSTREAM_LOCK: Mutex<()> = Mutex::new(());
+
 /// State shared by the downloader thread and every connection to one
 /// proxy: the chunk cache plus the stream metadata learned from the first
 /// upstream response.
@@ -284,7 +293,11 @@ fn fetch_chunk(
             let backoff_ms = (500u64 << (attempt - 1)).min(8_000);
             std::thread::sleep(Duration::from_millis(backoff_ms));
         }
-        match fetch_chunk_once(agent, source, start, end) {
+        let fetched = {
+            let _turn = UPSTREAM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            fetch_chunk_once(agent, source, start, end)
+        };
+        match fetched {
             Some(chunk) if chunk.status == 206 => return Some(chunk),
             Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
                 last = Some(chunk)
