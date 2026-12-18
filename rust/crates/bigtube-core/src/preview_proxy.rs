@@ -116,6 +116,36 @@ impl PreviewProxy {
     pub fn local_url(&self) -> &str {
         &self.local_url
     }
+
+    /// Path of the on-disk cache file holding the downloaded bytes.
+    /// GStreamer cannot seek the fragmented MP4 YouTube serves over
+    /// HTTP (measured 2026-12-18: seekable query true, seek refused),
+    /// but the same bytes as a local file seek fine, so the player
+    /// swaps to this file when a seek is requested.
+    pub fn cache_path(&self) -> &std::path::Path {
+        &self.cache_path
+    }
+
+    /// Bytes downloaded contiguously from the start of the stream.
+    pub fn cached_prefix_bytes(&self) -> u64 {
+        let state = self.state.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prefix = 0u64;
+        let mut index = 0u64;
+        while let Some(len) = state.chunks.get(&index) {
+            prefix += *len as u64;
+            index += 1;
+        }
+        prefix
+    }
+
+    /// Total stream size, once the first upstream response landed.
+    pub fn total_bytes(&self) -> Option<u64> {
+        self.state
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total
+    }
 }
 
 impl Drop for PreviewProxy {

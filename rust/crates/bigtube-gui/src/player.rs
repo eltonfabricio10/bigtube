@@ -1971,19 +1971,83 @@ impl Player {
             .unwrap_or(0.0);
         let dur = self.duration.get();
         let target = (pos + delta).clamp(0.0, if dur > 0.0 { dur } else { pos + delta });
-        let mut seeking = gst::query::Seeking::new(gst::Format::Time);
-        let seekable = self.pipeline.query(&mut seeking);
-        tracing::warn!(
-            "seek {delta:+.0}s from {pos:.0}s to {target:.0}s (duration {dur:.0}s, seekable query {seekable}: {:?})",
-            seeking.result()
-        );
         match self.pipeline.seek_simple(
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
             gst::ClockTime::from_seconds(target as u64),
         ) {
             Ok(()) => tracing::debug!("seek {delta:+.0}s to {target:.0}s ok"),
-            Err(error) => tracing::warn!("seek {delta:+.0}s failed: {error}"),
+            Err(error) => {
+                tracing::warn!("seek {delta:+.0}s refused ({error}); swapping to cache files");
+                self.swap_to_cache_files(target);
+            }
         }
+    }
+
+    /// GStreamer refuses to seek the fragmented MP4 YouTube serves over
+    /// HTTP, but the same bytes as local files seek fine (measured
+    /// 2026-12-18). Replace the HTTP sources with the proxies' cache
+    /// files — the downloaders keep filling them — then seek once the
+    /// new sources preroll. The proxies stay alive in `preview_proxies`.
+    fn swap_to_cache_files(self: &Rc<Self>, target: f64) {
+        let uris: Vec<String> = self
+            .preview_proxies
+            .borrow()
+            .iter()
+            .map(|proxy| format!("file://{}", proxy.cache_path().display()))
+            .collect();
+        if uris.is_empty() {
+            return;
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
+        for source in self.sources.borrow_mut().drain(..) {
+            let _ = self.pipeline.remove(&source);
+        }
+        let mut sources = Vec::new();
+        for (index, uri) in uris.iter().enumerate() {
+            // Two proxies: video first, then audio. One: muxed.
+            let (accepts_video, accepts_audio) = if uris.len() == 1 {
+                (true, true)
+            } else if index == 0 {
+                (true, false)
+            } else {
+                (false, true)
+            };
+            match self.add_uri_source(uri, &[], accepts_video, accepts_audio) {
+                Ok(source) => sources.push(source),
+                Err(error) => {
+                    tracing::warn!("could not add cache file source: {error}");
+                    return;
+                }
+            }
+        }
+        self.sources.replace(sources);
+        if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
+            tracing::warn!("could not restart pipeline on cache files: {error}");
+            return;
+        }
+        // Seek once prerolled; retry briefly while the demuxers settle.
+        let player = self.clone();
+        let mut attempts = 0;
+        glib::timeout_add_local(Duration::from_millis(300), move || {
+            attempts += 1;
+            match player.pipeline.seek_simple(
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                gst::ClockTime::from_seconds(target as u64),
+            ) {
+                Ok(()) => {
+                    tracing::warn!("seek to {target:.0}s on cache files ok");
+                    glib::ControlFlow::Break
+                }
+                Err(error) if attempts < 10 => {
+                    tracing::debug!("cache seek attempt {attempts} refused: {error}");
+                    glib::ControlFlow::Continue
+                }
+                Err(error) => {
+                    tracing::warn!("seek to {target:.0}s on cache files failed: {error}");
+                    glib::ControlFlow::Break
+                }
+            }
+        });
     }
 
     fn update_position(&self) {
