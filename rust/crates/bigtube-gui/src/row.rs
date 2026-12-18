@@ -684,12 +684,18 @@ pub(crate) fn spawn_thumb_job(job: impl FnOnce() + Send + 'static) {
 /// covers were WebP and silently failed to decode, so rows showed no
 /// cover), while JPEG is built in. YouTube serves the same frame as JPEG
 /// under /vi/ instead of /vi_webp/, and googleusercontent drops WebP when
-/// the `-rw` flag is removed from the size suffix.
+/// the `-rw` flag is removed from the size suffix. Search thumbnails are
+/// sneakier: the path already ends in .jpg, but the signed query makes
+/// the server return WebP bytes anyway (measured 2026-12-18); dropping
+/// the query returns the real JPEG.
 fn jpeg_thumb_url(url: &str) -> String {
     if url.contains("ytimg.com/vi_webp/") {
         return url
             .replace("ytimg.com/vi_webp/", "ytimg.com/vi/")
             .replace(".webp", ".jpg");
+    }
+    if url.contains("ytimg.com/") {
+        return url.split('?').next().unwrap_or(url).to_string();
     }
     if url.contains("googleusercontent.com") {
         return url.replace("-rw", "");

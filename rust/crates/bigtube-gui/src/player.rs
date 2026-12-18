@@ -242,6 +242,11 @@ pub struct Player {
     // and pull the bar — and the slider — out from under the user.
     ov_menu_open: Cell<bool>,
     seeking: Rc<Cell<bool>>,
+    // Bumped on each seek-bar movement; only the last scheduled seek fires,
+    // so dragging the thumb does not flush-seek the pipeline dozens of
+    // times (measured 2026-12-18: the thumb bounced straight back, the
+    // pipeline errored and the player skipped to the next track).
+    seek_gen: Cell<u64>,
     duration: Rc<Cell<f64>>,
     token: Arc<AtomicU64>,
     thumb_token: Arc<AtomicU64>,
@@ -718,6 +723,7 @@ pub fn build(
         suppress_motion: Cell::new(false),
         ov_menu_open: Cell::new(false),
         seeking: Rc::new(Cell::new(false)),
+        seek_gen: Cell::new(0),
         duration: Rc::new(Cell::new(0.0)),
         token: Arc::new(AtomicU64::new(0)),
         thumb_token: Arc::new(AtomicU64::new(0)),
@@ -1034,16 +1040,7 @@ pub fn build(
     {
         let p = player.clone();
         scale.connect_change_value(move |_, _, value| {
-            let dur = p.duration.get();
-            if dur > 0.0 {
-                p.seeking.set(true);
-                let secs = (value * dur).max(0.0);
-                let _ = p.pipeline.seek_simple(
-                    gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                    gst::ClockTime::from_seconds(secs as u64),
-                );
-                p.seeking.set(false);
-            }
+            p.request_seek(value);
             glib::Propagation::Proceed
         });
     }
@@ -1051,16 +1048,7 @@ pub fn build(
     {
         let p = player.clone();
         ov_scale.connect_change_value(move |_, _, value| {
-            let dur = p.duration.get();
-            if dur > 0.0 {
-                p.seeking.set(true);
-                let secs = (value * dur).max(0.0);
-                let _ = p.pipeline.seek_simple(
-                    gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                    gst::ClockTime::from_seconds(secs as u64),
-                );
-                p.seeking.set(false);
-            }
+            p.request_seek(value);
             glib::Propagation::Proceed
         });
     }
@@ -1944,6 +1932,37 @@ impl Player {
         self.set_video_enabled(false);
         // Idle: disable every control until something plays again.
         self.set_controls_enabled(false);
+    }
+
+    /// Seek to `frac` of the duration, debounced: dragging the thumb
+    /// fires change-value continuously, and flush-seeking on every event
+    /// hammered the pipeline (and the preview proxy) until it errored
+    /// and skipped tracks. Only the final position seeks, 350 ms after
+    /// the thumb settles; `seeking` stays true meanwhile so the position
+    /// timer does not fight the thumb.
+    fn request_seek(self: &Rc<Self>, frac: f64) {
+        let dur = self.duration.get();
+        if dur <= 0.0 {
+            return;
+        }
+        self.seeking.set(true);
+        let gen = self.seek_gen.get().wrapping_add(1);
+        self.seek_gen.set(gen);
+        let p = self.clone();
+        glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            if p.seek_gen.get() != gen {
+                return; // a newer movement superseded this one
+            }
+            let secs = (frac * dur).max(0.0);
+            match p.pipeline.seek_simple(
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                gst::ClockTime::from_seconds(secs as u64),
+            ) {
+                Ok(()) => tracing::debug!("seek to {secs:.0}s ok"),
+                Err(error) => tracing::warn!("seek to {secs:.0}s failed: {error}"),
+            }
+            p.seeking.set(false);
+        });
     }
 
     fn update_position(&self) {
