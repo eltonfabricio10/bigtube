@@ -18,12 +18,12 @@ adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-channel = "2"
-ureq = "2"
+ureq = "3"
 # QR matrix only (no image/svg renderers); we draw it with cairo.
-qrcode = { version = "0.14", default-features = false }
-gdk-pixbuf = "0.21"
-gstreamer = "0.24"
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
+qrcode = { version = "0.15", default-features = false }
+gdk-pixbuf = "0.22"
+gstreamer = "0.25"
+gettext-rs = { version = "0.9", features = ["gettext-system"] }
 
 [build-dependencies]
-glib-build-tools = "0.20"
+glib-build-tools = "0.22"

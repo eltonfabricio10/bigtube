@@ -14,13 +14,13 @@ url = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 once_cell = "1"
-dirs = "5"
+dirs = "7"
 fs2 = "0.4"
 tempfile = "3"
-ureq = "2"
+ureq = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 wait-timeout = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.29", features = ["signal", "process"] }
+nix = { version = "0.31", features = ["signal", "process"] }
 libc = "0.2"
