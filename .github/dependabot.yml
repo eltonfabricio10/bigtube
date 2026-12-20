@@ -10,6 +10,11 @@ updates:
     groups:
       cargo-dependencies:
         patterns: ["*"]
+    # Major bumps break APIs (ureq 2 -> 3 removed AgentBuilder); they are
+    # migrated by hand, never proposed automatically.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -18,3 +23,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
