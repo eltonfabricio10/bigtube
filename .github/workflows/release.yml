@@ -108,10 +108,14 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
         with:
-          workspaces: rust
-          key: arch-tarball
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: arch-tarball-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: arch-tarball-
 
       - name: Compile binaries and assemble the prebuilt tarball
         env:
@@ -178,10 +182,14 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
         with:
-          workspaces: rust
-          key: ubuntu2404-deb
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ubuntu2404-deb-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: ubuntu2404-deb-
 
       - name: Compile and build the .deb
         run: |
@@ -250,10 +258,14 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
         with:
-          workspaces: rust
-          key: fedora40-rpm
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: fedora40-rpm-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: fedora40-rpm-
 
       - name: Compile and build the .rpm
         run: |
@@ -331,10 +343,14 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
         with:
-          workspaces: rust
-          key: trixie-appimage
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: trixie-appimage-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: trixie-appimage-
 
       - name: Compile, stage, and build the AppImage
         run: |
