@@ -17,11 +17,15 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Patch and minor updates merge themselves once the required checks
-      # pass (branch protection / CI). Major bumps stay open for review.
-      - name: Enable auto-merge for patch/minor updates
+      # Patch and minor updates merge themselves once CI is green. The
+      # workflow itself waits for the checks, so the branch needs no
+      # required-status-check rule (which would block the release bot's
+      # version-bump push to main). Major bumps stay open for review.
+      - name: Wait for CI and merge patch/minor updates
         if: steps.metadata.outputs.update-type != 'version-update:semver-major'
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          gh pr checks "$PR_URL" --watch --fail-fast
+          gh pr merge --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
