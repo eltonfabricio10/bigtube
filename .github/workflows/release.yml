@@ -103,6 +103,16 @@ jobs:
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
 
+      # Cache cargo registry + compiled dependencies for THIS job's base
+      # image only (distinct key per job): build-script outputs link against
+      # the base's GTK/glibc, so caches must never cross between bases.
+      # Each release still recompiles the workspace crates (version bump);
+      # the dependency tree is what gets reused.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: arch-tarball
+
       - name: Compile binaries and assemble the prebuilt tarball
         env:
           PKGVER: ${{ needs.prepare-release.outputs.pkgver }}
@@ -162,6 +172,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
+
+      # Cache cargo registry + compiled dependencies for THIS job's base
+      # image only (distinct key per job): build-script outputs link against
+      # the base's GTK/glibc, so caches must never cross between bases.
+      # Each release still recompiles the workspace crates (version bump);
+      # the dependency tree is what gets reused.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: ubuntu2404-deb
 
       - name: Compile and build the .deb
         run: |
@@ -224,6 +244,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
+
+      # Cache cargo registry + compiled dependencies for THIS job's base
+      # image only (distinct key per job): build-script outputs link against
+      # the base's GTK/glibc, so caches must never cross between bases.
+      # Each release still recompiles the workspace crates (version bump);
+      # the dependency tree is what gets reused.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: fedora40-rpm
 
       - name: Compile and build the .rpm
         run: |
@@ -295,6 +325,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
+
+      # Cache cargo registry + compiled dependencies for THIS job's base
+      # image only (distinct key per job): build-script outputs link against
+      # the base's GTK/glibc, so caches must never cross between bases.
+      # Each release still recompiles the workspace crates (version bump);
+      # the dependency tree is what gets reused.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: trixie-appimage
 
       - name: Compile, stage, and build the AppImage
         run: |

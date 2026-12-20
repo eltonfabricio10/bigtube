@@ -31,6 +31,13 @@ jobs:
       - name: Rust toolchain
         run: rustup component add rustfmt clippy
 
+      # Cache cargo registry + compiled dependencies between runs. The key
+      # includes Cargo.lock and the rustc version, so a lockfile or toolchain
+      # change starts fresh instead of reusing stale artifacts.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
       - name: Format check
         run: cargo fmt --all --check
 
@@ -40,8 +47,9 @@ jobs:
       - name: Tests (workspace)
         run: cargo test --workspace
 
-      - name: Release build
-        run: cargo build --release
+      # No separate `cargo build --release` here: clippy + tests already
+      # compile the whole workspace, and the release workflow compiles the
+      # release profile for every package right after this CI passes.
 
   audit:
     # Scan dependencies for known RustSec advisories. The app downloads and
