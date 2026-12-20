@@ -32,12 +32,12 @@ jobs:
       tag: ${{ steps.prepare.outputs.tag }}
       should_release: ${{ steps.prepare.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -99,7 +99,7 @@ jobs:
           pacman -Syu --noconfirm git github-cli rust gettext \
             gtk4 libadwaita gstreamer gst-plugins-base
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
 
@@ -108,7 +108,7 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -173,7 +173,7 @@ jobs:
             | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
 
@@ -182,7 +182,7 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -249,7 +249,7 @@ jobs:
             | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
 
@@ -258,7 +258,7 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -334,7 +334,7 @@ jobs:
             | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
 
@@ -343,7 +343,7 @@ jobs:
       # the base's GTK/glibc, so caches must never cross between bases.
       # Each release still recompiles the workspace crates (version bump);
       # the dependency tree is what gets reused.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -379,7 +379,7 @@ jobs:
       - name: Install AUR deploy dependencies
         run: pacman -Syu --noconfirm git openssh pacman-contrib sudo
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.build-and-release.outputs.tag }}
 
