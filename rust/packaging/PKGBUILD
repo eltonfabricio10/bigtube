@@ -11,8 +11,10 @@ pkgdesc="Universal Multimedia Downloader (GTK4/libadwaita + GStreamer)"
 arch=('x86_64')
 url="https://github.com/eltonfabricio10/bigtube"
 license=('MIT')
+# No yt-dlp dependency: the app downloads and updates its own copy in
+# ~/.local/share/bigtube/bin, which stays newer than the distro's.
 depends=('gtk4' 'libadwaita' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good'
-         'gst-plugins-bad' 'gst-plugin-gtk4' 'gst-plugin-va' 'yt-dlp')
+         'gst-plugins-bad' 'gst-plugin-gtk4' 'gst-plugin-va')
 optdepends=('ffmpeg: audio extraction and media conversion'
             'aria2: faster multi-connection downloads'
             'intel-media-driver: hardware video decode on Intel Gen9+ GPUs'

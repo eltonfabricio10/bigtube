@@ -182,7 +182,6 @@ jobs:
             --depends libgtk-4-1 --depends libadwaita-1-0 \
             --depends libgstreamer1.0-0 --depends gstreamer1.0-plugins-base \
             --depends gstreamer1.0-plugins-good --depends gstreamer1.0-gtk4 \
-            --depends yt-dlp \
             --deb-recommends gstreamer1.0-plugins-bad \
             --deb-recommends gstreamer1.0-libav \
             --deb-recommends gstreamer1.0-vaapi --deb-recommends va-driver-all \
@@ -247,7 +246,7 @@ jobs:
             --provides bigtube --conflicts bigtube \
             --depends gtk4 --depends libadwaita --depends gstreamer1 \
             --depends gstreamer1-plugins-base --depends gstreamer1-plugins-good \
-            --depends gstreamer1-plugin-gtk4 --depends yt-dlp \
+            --depends gstreamer1-plugin-gtk4 \
             --depends gstreamer1-vaapi \
             --rpm-tag "Suggests: aria2" \
             -C "$stage" usr
