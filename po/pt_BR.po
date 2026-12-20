@@ -435,10 +435,6 @@ msgstr "Erro FFmpeg - Ausente ou incompatível!"
 msgid "Not enough disk space!"
 msgstr "Espaço em disco insuficiente!"
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr "Erro ao buscar o vídeo!"
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr "Formato de URL inválido"
@@ -506,10 +502,6 @@ msgstr "Adicionar ao Conversor"
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:296
 msgid "Add Metadata"
 msgstr "Adicionar Metadados"
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr "Adicionar Legendas"
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
@@ -1146,10 +1138,6 @@ msgid "Blocked by YouTube — enable cookies in Settings"
 msgstr "Bloqueado pelo YouTube — ative os cookies nas Configurações"
 
 #: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr "O YouTube exige que você faça login ou bloqueou esta solicitação. Abra Configurações e ative “Cookies do navegador” para um navegador em que você esteja conectado ao YouTube."
-
-#: bigtube-gui
 msgid "Close"
 msgstr "Fechar"
 
@@ -1462,15 +1450,6 @@ msgstr "Modo"
 msgid "Include auto-generated"
 msgstr "Incluir geradas automaticamente"
 
-#~ msgid "Force PiP Always on Top (Wayland)"
-#~ msgstr "Manter PiP sempre acima (Wayland)"
-
-#~ msgid ""
-#~ "Best effort: periodically re-assert PiP above other windows on Wayland"
-#~ msgstr ""
-#~ "Melhor esforço: reforça periodicamente o PiP acima de outras janelas no "
-#~ "Wayland"
-
 #: bigtube-gui
 msgid "Return to BigTube"
 msgstr "Voltar ao BigTube"
@@ -1560,41 +1539,6 @@ msgid "Manually resizing the window saves a custom size"
 msgstr "Redimensionar a janela manualmente salva um tamanho personalizado"
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr "Resolução da prévia"
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr "Resolução máxima da prévia; se indisponível, usa a melhor transmissão disponível"
-
-#: bigtube-gui
-
-msgid "Components updated successfully! ✅"
-msgstr "Componentes atualizados com sucesso! ✅"
-
-#: bigtube-gui
-msgid "Clear conversion history?"
-msgstr "Limpar o histórico de conversões?"
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr "Limpar histórico de conversões"
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr "Excluir todas as conversões anteriores"
-
-#: bigtube-gui
-msgid "Preview Quality"
-msgstr "Qualidade da prévia"
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
-msgstr "Qualidade usada pelo reprodutor integrado"
-
-#: bigtube-gui
-msgid "Tap the heart on a video to add it here."
-msgstr "Toque no coração de um vídeo para adicioná-lo aqui."
 
 #: bigtube-gui
 msgid "Filter"
@@ -1607,3 +1551,15 @@ msgstr "Configurações obsoletas encontradas"
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr "Esta configuração contém opções obsoletas. Continue para removê-las e manter seus dados, ou apague todos os dados do aplicativo e reinicie."
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr "Voltar 10 segundos"
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr "Avançar 10 segundos"
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr "Não foi possível salvar a configuração atualizada. As configurações obsoletas podem ser detectadas novamente na próxima vez."

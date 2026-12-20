@@ -431,10 +431,6 @@ msgstr "Error de FFmpeg: ¡falta o es incompatible!"
 msgid "Not enough disk space!"
 msgstr "¡No hay suficiente espacio en el disco!"
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr "¡Error al buscar el vídeo!"
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr "Formato de URL no válido"
@@ -502,10 +498,6 @@ msgstr "Añadir al convertidor"
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:296
 msgid "Add Metadata"
 msgstr "Añadir metadatos"
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr "Añadir subtítulos"
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
@@ -1548,49 +1540,10 @@ msgid "Manually resizing the window saves a custom size"
 msgstr "Al cambiar el tamaño manualmente, se guarda un tamaño personalizado"
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr "Resolución de vista previa"
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr "Resolución máxima de vista previa; si no está disponible, se usa la mejor transmisión disponible"
-
-#: bigtube-gui
-
-msgid "Components updated successfully! ✅"
-msgstr "¡Componentes actualizados correctamente! ✅"
-
-#: bigtube-gui
-msgid "Clear conversion history?"
-msgstr "¿Borrar el historial de conversiones?"
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr "Borrar historial de conversiones"
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr "Eliminar todas las conversiones anteriores"
-
-#: bigtube-gui
-msgid "Preview Quality"
-msgstr "Calidad de vista previa"
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
-msgstr "Calidad usada por el reproductor integrado"
-
-#: bigtube-gui
-msgid "Tap the heart on a video to add it here."
-msgstr "Toca el corazón de un vídeo para añadirlo aquí."
 
 #: bigtube-gui
 msgid "Filter"
 msgstr "Filtrar"
-
-#: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr "YouTube requiere que inicies sesión o ha bloqueado esta solicitud. Abre Configuración y activa «Cookies del navegador» para un navegador donde hayas iniciado sesión en YouTube."
 
 #: bigtube-gui
 msgid "Obsolete settings detected"
@@ -1599,3 +1552,19 @@ msgstr "Se han encontrado ajustes obsoletos"
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr "Esta configuración contiene ajustes obsoletos. Selecciona Continuar para eliminarlos y conservar tus datos, o restablece todos los datos de la aplicación y reiníciala."
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr "Retroceder 10 segundos"
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr "Avanzar 10 segundos"
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr "No se pudo guardar la configuración actualizada. Es posible que los ajustes obsoletos se detecten de nuevo la próxima vez."
+
+#: bigtube-gui
+msgid "Requested format is not available!"
+msgstr "¡El formato solicitado no está disponible!"

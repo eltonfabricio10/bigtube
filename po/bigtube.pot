@@ -432,10 +432,6 @@ msgstr ""
 msgid "Not enough disk space!"
 msgstr ""
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr ""
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr ""
@@ -504,10 +500,6 @@ msgstr ""
 msgid "Add Metadata"
 msgstr ""
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr ""
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
 msgstr ""
@@ -563,10 +555,6 @@ msgstr ""
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:331
 msgid "All application data has been cleared. The app will now restart."
-msgstr ""
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:333
-msgid "Components updated successfully! ✅"
 msgstr ""
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:334
@@ -875,14 +863,6 @@ msgid "Manually resizing the window saves a custom size"
 msgstr ""
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr ""
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr ""
-
-#: bigtube-gui
 msgid "Network & Advanced"
 msgstr ""
 
@@ -1023,18 +1003,6 @@ msgid "Paste & Search"
 msgstr ""
 
 #: bigtube-gui
-msgid "Clear conversion history?"
-msgstr ""
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr ""
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr ""
-
-#: bigtube-gui
 msgid "How many downloads run at the same time"
 msgstr ""
 
@@ -1108,10 +1076,6 @@ msgstr ""
 
 #: bigtube-gui
 msgid "Default quality for new downloads"
-msgstr ""
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
 msgstr ""
 
 #: bigtube-gui
@@ -1191,10 +1155,6 @@ msgid "Blocked by YouTube — enable cookies in Settings"
 msgstr ""
 
 #: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr ""
-
-#: bigtube-gui
 msgid "Close"
 msgstr ""
 
@@ -1216,10 +1176,6 @@ msgstr ""
 
 #: bigtube-gui
 msgid "Overwrite"
-msgstr ""
-
-#: bigtube-gui
-msgid "Preview Quality"
 msgstr ""
 
 #: bigtube-gui
@@ -1459,9 +1415,6 @@ msgstr ""
 msgid "No favorites yet"
 msgstr ""
 
-msgid "Tap the heart on a video to add it here."
-msgstr ""
-
 msgid "Favorite all"
 msgstr ""
 
@@ -1575,4 +1528,32 @@ msgstr ""
 
 #: rust/crates/bigtube-gui/src/app.rs:1112
 msgid "Filter"
+msgstr ""
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr ""
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr ""
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr ""
+
+#: bigtube-gui
+msgid "Keep a diagnostic log in the configuration folder for up to 24 hours"
+msgstr ""
+
+#: bigtube-gui
+msgid "Obsolete settings detected"
+msgstr ""
+
+#: bigtube-gui
+msgid "Save Error Log to File"
+msgstr ""
+
+#: bigtube-gui
+msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr ""

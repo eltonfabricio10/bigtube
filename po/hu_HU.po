@@ -436,10 +436,6 @@ msgstr "FFmpeg-hiba – hiányzik vagy nem kompatibilis!"
 msgid "Not enough disk space!"
 msgstr "Nincs elég lemezterület!"
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr "Hiba a videó keresése közben!"
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr "Érvénytelen URL-formátum"
@@ -507,10 +503,6 @@ msgstr "Hozzáadás az átalakítóhoz"
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:296
 msgid "Add Metadata"
 msgstr "Metaadatok hozzáadása"
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr "Feliratok hozzáadása"
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
@@ -1550,49 +1542,10 @@ msgid "Manually resizing the window saves a custom size"
 msgstr "Ablak kézi átméretezésekor az egyéni méret mentésre kerül"
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr "Előnézeti felbontás"
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr "Maximális előnézeti felbontás; ha nem érhető el, a legjobb elérhető adatfolyam használatos"
-
-#: bigtube-gui
-
-msgid "Components updated successfully! ✅"
-msgstr "A komponensek frissítése sikerült! ✅"
-
-#: bigtube-gui
-msgid "Clear conversion history?"
-msgstr "Törli a konverziós előzményeket?"
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr "Konverziós előzmények törlése"
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr "Az összes korábbi konverziós bejegyzés törlése"
-
-#: bigtube-gui
-msgid "Preview Quality"
-msgstr "Előnézeti minőség"
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
-msgstr "Az alkalmazáson belüli lejátszó által használt minőség"
-
-#: bigtube-gui
-msgid "Tap the heart on a video to add it here."
-msgstr "Koppintson egy videó szív ikonjára a hozzáadáshoz."
 
 #: bigtube-gui
 msgid "Filter"
 msgstr "Szűrés"
-
-#: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr "A YouTube bejelentkezést igényel, vagy letiltotta ezt a kérést. Nyissa meg a Beállításokat, és engedélyezze a „Cookie-k böngészőből” beállítást egy olyan böngészőhöz, amelyben be van jelentkezve a YouTube-ra."
 
 #: bigtube-gui
 msgid "Obsolete settings detected"
@@ -1601,3 +1554,19 @@ msgstr "Elavult beállítások találhatók"
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr "Ez a konfiguráció elavult beállításokat tartalmaz. Válassza a Folytatás lehetőséget az eltávolításukhoz az adatok megtartása mellett, vagy állítsa vissza az alkalmazás összes adatát, majd indítsa újra."
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr "10 másodperc vissza"
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr "10 másodperc előre"
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr "Nem sikerült menteni a frissített konfigurációt. Az elavult beállítások legközelebb újra észlelhetők."
+
+#: bigtube-gui
+msgid "Requested format is not available!"
+msgstr "A kért formátum nem érhető el!"

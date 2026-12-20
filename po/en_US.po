@@ -435,10 +435,6 @@ msgstr "FFmpeg Error - Missing or incompatible!"
 msgid "Not enough disk space!"
 msgstr "Not enough disk space!"
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr "Error searching for video!"
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr "Invalid URL format"
@@ -506,10 +502,6 @@ msgstr "Add to Converter"
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:296
 msgid "Add Metadata"
 msgstr "Add Metadata"
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr "Add Subtitles"
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
@@ -1542,49 +1534,10 @@ msgid "Manually resizing the window saves a custom size"
 msgstr "Manually resizing the window saves a custom size"
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr "Preview Resolution"
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr "Maximum preview resolution; use the best available stream if unavailable"
-
-#: bigtube-gui
-
-msgid "Components updated successfully! ✅"
-msgstr "Components updated successfully! ✅"
-
-#: bigtube-gui
-msgid "Clear conversion history?"
-msgstr "Clear conversion history?"
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr "Clear Conversion History"
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr "Delete all previous conversion entries"
-
-#: bigtube-gui
-msgid "Preview Quality"
-msgstr "Preview Quality"
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
-msgstr "Quality used by the in-app player"
-
-#: bigtube-gui
-msgid "Tap the heart on a video to add it here."
-msgstr "Tap the heart on a video to add it here."
 
 #: bigtube-gui
 msgid "Filter"
 msgstr "Filter"
-
-#: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
 
 #: bigtube-gui
 msgid "Obsolete settings detected"
@@ -1593,3 +1546,19 @@ msgstr "Obsolete settings detected"
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr "Back 10 seconds"
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr "Forward 10 seconds"
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr "Could not save the updated configuration. The obsolete settings may be detected again next time."
+
+#: bigtube-gui
+msgid "Requested format is not available!"
+msgstr "Requested format is not available!"

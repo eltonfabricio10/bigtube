@@ -436,10 +436,6 @@ msgstr "Chyba FFmpeg – chýba alebo je nekompatibilný!"
 msgid "Not enough disk space!"
 msgstr "Nedostatok miesta na disku!"
 
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:216
-msgid "Error searching for video!"
-msgstr "Chyba pri vyhľadávaní videa!"
-
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:224
 msgid "Invalid URL format"
 msgstr "Neplatný formát adresy URL"
@@ -507,10 +503,6 @@ msgstr "Pridať do konvertora"
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:296
 msgid "Add Metadata"
 msgstr "Pridať metadáta"
-
-#: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:297
-msgid "Add Subtitles"
-msgstr "Pridať titulky"
 
 #: /home/runner/work/python-bigtube/python-bigtube/src/bigtube/core/locales.py:299
 msgid "No formats found"
@@ -1546,49 +1538,10 @@ msgid "Manually resizing the window saves a custom size"
 msgstr "Ručná zmena veľkosti okna uloží vlastný rozmer"
 
 #: bigtube-gui
-msgid "Preview Resolution"
-msgstr "Rozlíšenie ukážky"
-
-#: bigtube-gui
-msgid "Maximum preview resolution; use the best available stream if unavailable"
-msgstr "Maximálne rozlíšenie ukážky; ak nie je dostupné, použije sa najlepší dostupný stream"
-
-#: bigtube-gui
-
-msgid "Components updated successfully! ✅"
-msgstr "Komponenty boli úspešne aktualizované! ✅"
-
-#: bigtube-gui
-msgid "Clear conversion history?"
-msgstr "Vymazať históriu konverzií?"
-
-#: bigtube-gui
-msgid "Clear Conversion History"
-msgstr "Vymazať históriu konverzií"
-
-#: bigtube-gui
-msgid "Delete all previous conversion entries"
-msgstr "Odstrániť všetky predchádzajúce záznamy konverzií"
-
-#: bigtube-gui
-msgid "Preview Quality"
-msgstr "Kvalita ukážky"
-
-#: bigtube-gui
-msgid "Quality used by the in-app player"
-msgstr "Kvalita používaná vstavaným prehrávačom"
-
-#: bigtube-gui
-msgid "Tap the heart on a video to add it here."
-msgstr "Pridajte video klepnutím na ikonu srdca."
 
 #: bigtube-gui
 msgid "Filter"
 msgstr "Filtrovať"
-
-#: bigtube-gui
-msgid "YouTube requires sign-in or has blocked this request. Open Settings and enable \"Cookies From Browser\" for a browser where you're signed in to YouTube."
-msgstr "YouTube vyžaduje prihlásenie alebo zablokoval túto požiadavku. Otvorte Nastavenia a povoľte „Súbory cookie z prehliadača“ pre prehliadač, v ktorom ste prihlásení do YouTube."
 
 #: bigtube-gui
 msgid "Obsolete settings detected"
@@ -1597,3 +1550,19 @@ msgstr "Boli nájdené zastarané nastavenia"
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr "Táto konfigurácia obsahuje zastarané nastavenia. Pokračovaním ich odstránite a zachováte svoje údaje, alebo resetujte všetky údaje aplikácie a reštartujte ju."
+
+#: bigtube-gui
+msgid "Back 10 seconds"
+msgstr "Späť o 10 sekúnd"
+
+#: bigtube-gui
+msgid "Forward 10 seconds"
+msgstr "Vpred o 10 sekúnd"
+
+#: bigtube-gui
+msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
+msgstr "Nepodarilo sa uložiť aktualizovanú konfiguráciu. Zastarané nastavenia môžu byť nabudúce znova zistené."
+
+#: bigtube-gui
+msgid "Requested format is not available!"
+msgstr "Požadovaný formát nie je k dispozícii!"
