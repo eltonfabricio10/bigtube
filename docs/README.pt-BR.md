@@ -113,7 +113,7 @@
 | **FFmpeg** | Conversão de mídia |
 | **Cargo** | Build e gerenciamento de dependências |
 
-> O projeto é um workspace Cargo com três crates: **`bigtube-core`** (lógica/engine), **`bigtube-cli`** (binário headless `bigtube`) e **`bigtube-gui`** (interface gráfica `bigtube-gui`).
+> O projeto é um workspace Cargo com dois crates: **`bigtube-core`** (lógica/engine) e **`bigtube-gui`** (o binário único `bigtube`: sem argumentos abre a interface, `-d <url>` baixa sem janela).
 
 ---
 
@@ -162,13 +162,13 @@ cd bigtube/rust
 cargo build --release --locked
 
 # Os binários ficam em rust/target/release/
-./target/release/bigtube-gui      # interface gráfica
+./target/release/bigtube          # interface gráfica
 ./target/release/bigtube --help   # modo headless (CLI)
 ```
 
 Para instalar no sistema a partir do build local:
 ```bash
-sudo install -Dm755 target/release/bigtube-gui /usr/bin/bigtube-gui
+sudo install -Dm755 target/release/bigtube /usr/bin/bigtube
 sudo install -Dm755 target/release/bigtube     /usr/bin/bigtube
 sudo install -Dm644 ../assets/bigtube.svg /usr/share/icons/hicolor/scalable/apps/bigtube.svg
 sudo install -Dm644 ../assets/bigtube.png /usr/share/icons/hicolor/512x512/apps/bigtube.png
@@ -183,12 +183,12 @@ O BigTube oferece **dois binários**:
 
 | Binário | Função |
 |---------|--------|
-| `bigtube-gui` | Abre a interface gráfica |
+| `bigtube` | Abre a interface gráfica |
 | `bigtube` | Modo headless (download direto pelo terminal, sem GUI) |
 
 ### Interface gráfica
 ```bash
-bigtube-gui      # abre a janela do BigTube
+bigtube          # abre a janela do BigTube
 ```
 
 ### Modo headless (`bigtube`)
@@ -209,7 +209,7 @@ bigtube -d <URL> [opções]
 
 ### Exemplos
 ```bash
-bigtube-gui                                      # abre a GUI
+bigtube                                          # abre a GUI
 bigtube -d https://youtube.com/watch?v=...       # download headless
 bigtube -d <url> -o ~/Music --audio-only         # áudio MP3 headless
 bigtube -d <url> --format "bestvideo+bestaudio"  # formato customizado

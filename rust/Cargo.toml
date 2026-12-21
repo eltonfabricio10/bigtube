@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bigtube-core", "crates/bigtube-cli", "crates/bigtube-gui"]
+members = ["crates/bigtube-core", "crates/bigtube-gui"]
 
 # Optimized release: fat LTO + a single codegen unit for tighter code, symbols
 # stripped, and abort-on-panic (no unwinding — the code never catches panics).

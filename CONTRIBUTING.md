@@ -24,8 +24,8 @@ cargo build
 
 ```bash
 cd rust
-cargo run -p bigtube-gui      # interface gráfica
-cargo run -p bigtube-cli -- --help   # linha de comando
+cargo run -p bigtube-gui             # interface gráfica
+cargo run -p bigtube-gui -- --help   # linha de comando
 ```
 
 Variáveis de ambiente úteis (veja a seção "Variáveis de ambiente" no [README.md](README.md)):
@@ -41,8 +41,7 @@ O workspace Cargo tem três crates em `rust/crates/`:
 | Crate          | Responsabilidade |
 |----------------|------------------|
 | `bigtube-core` | Lógica de negócio testável e headless: download (yt-dlp), conversão (ffmpeg), config, histórico, agendamento, rede, validators |
-| `bigtube-cli`  | Front-end de linha de comando sobre o core |
-| `bigtube-gui`  | Interface GTK4/libadwaita sobre o core (janela, páginas de busca/downloads/conversor, player, diálogos) |
+| `bigtube-gui`  | Binário único `bigtube`: interface GTK4/libadwaita sobre o core (janela, páginas de busca/downloads/conversor, player, diálogos) e modo headless com `-d <url>` |
 
 Os assets do GUI (`style.css`) ficam em `rust/crates/bigtube-gui/assets/` e são embutidos no binário via `include_str!`. Os ícones do app ficam em `assets/` (raiz do repo).
 
@@ -71,7 +70,7 @@ Rode `cargo fmt --all` antes de commitar.
 
 ## Versão automática
 
-A versão deriva do Git. O script [`scripts/sync_rust_version.py`](scripts/sync_rust_version.py) — usado pelo workflow de release — calcula a versão (`git describe`, bump de patch por commit após a última tag) e sincroniza `rust/Cargo.toml`, `rust/Cargo.lock` e `rust/packaging/PKGBUILD`. O binário também expõe a versão derivada do Git em tempo de build via `bigtube-cli/build.rs`.
+A versão deriva do Git. O script [`scripts/sync_rust_version.py`](scripts/sync_rust_version.py) — usado pelo workflow de release — calcula a versão (`git describe`, bump de patch por commit após a última tag) e sincroniza `rust/Cargo.toml`, `rust/Cargo.lock` e `rust/packaging/PKGBUILD`. O binário também expõe a versão derivada do Git em tempo de build via `bigtube-gui/build.rs`.
 
 **Release oficial:** o workflow **Build and Release** dispara quando o **Rust CI** da `main` passa — ele cria a tag `vX.Y.Z`, compila os binários e publica a GitHub Release (tarball Arch + `.deb` + `.rpm`) e atualiza o pacote `bigtube-bin` no AUR.
 

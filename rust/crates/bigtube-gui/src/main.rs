@@ -4,6 +4,7 @@
 //! Search and Downloads pages to the core engine. Reuses the project `style.css`.
 
 mod app;
+mod cli;
 mod dialog;
 mod i18n;
 mod logging;
@@ -21,6 +22,11 @@ use bigtube_core::enums::APP_ID;
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 
 fn main() {
+    // Single binary: CLI flags run headless, no arguments open the GUI.
+    if cli::run_if_requested() {
+        return;
+    }
+
     i18n::init();
 
     bigtube_core::config::global();

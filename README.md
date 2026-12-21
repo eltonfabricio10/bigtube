@@ -113,7 +113,7 @@
 | **FFmpeg** | Media conversion |
 | **Cargo** | Build and dependency management |
 
-> The project is a Cargo workspace with three crates: **`bigtube-core`** (logic/engine), **`bigtube-cli`** (headless `bigtube` binary), and **`bigtube-gui`** (graphical interface `bigtube-gui`).
+> The project is a Cargo workspace with two crates: **`bigtube-core`** (logic/engine) and **`bigtube-gui`** (the single `bigtube` binary: no arguments opens the GUI, `-d <url>` downloads headlessly).
 
 ---
 
@@ -162,13 +162,13 @@ cd bigtube/rust
 cargo build --release --locked
 
 # The binaries end up in rust/target/release/
-./target/release/bigtube-gui      # graphical interface
+./target/release/bigtube          # graphical interface
 ./target/release/bigtube --help   # headless mode (CLI)
 ```
 
 To install system-wide from a local build:
 ```bash
-sudo install -Dm755 target/release/bigtube-gui /usr/bin/bigtube-gui
+sudo install -Dm755 target/release/bigtube /usr/bin/bigtube
 sudo install -Dm755 target/release/bigtube     /usr/bin/bigtube
 sudo install -Dm644 ../assets/bigtube.svg /usr/share/icons/hicolor/scalable/apps/bigtube.svg
 sudo install -Dm644 ../assets/bigtube.png /usr/share/icons/hicolor/512x512/apps/bigtube.png
@@ -183,12 +183,12 @@ BigTube ships **two binaries**:
 
 | Binary | Role |
 |--------|------|
-| `bigtube-gui` | Opens the graphical interface |
+| `bigtube` | Opens the graphical interface |
 | `bigtube` | Headless mode (download directly from the terminal, no GUI) |
 
 ### Graphical interface
 ```bash
-bigtube-gui      # opens the BigTube window
+bigtube          # opens the BigTube window
 ```
 
 ### Headless mode (`bigtube`)
@@ -209,7 +209,7 @@ bigtube -d <URL> [options]
 
 ### Examples
 ```bash
-bigtube-gui                                      # opens the GUI
+bigtube                                          # opens the GUI
 bigtube -d https://youtube.com/watch?v=...       # headless download
 bigtube -d <url> -o ~/Music --audio-only         # headless MP3 audio
 bigtube -d <url> --format "bestvideo+bestaudio"  # custom format

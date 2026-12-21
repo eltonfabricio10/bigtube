@@ -1,7 +1,7 @@
-//! BigTube headless CLI — the Rust port's first runnable milestone.
+//! Headless mode of the single `bigtube` binary.
 //!
-//! Mirrors the Python app's headless mode (`bigtube -d <url> [-o DIR]
-//! [--audio-only] [--format FMT]`). The GUI (Fases 2-6) is a separate binary.
+//! `bigtube` with no arguments opens the GUI; `bigtube -d <url> [-o DIR]
+//! [--audio-only] [--format FMT]` downloads without a window.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -49,13 +49,28 @@ struct Cli {
     ytdlp_version: bool,
 }
 
-fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .with_writer(std::io::stderr)
-        .init();
+/// CLI flags that switch the binary to headless mode. Anything else is
+/// left for GTK/GApplication (e.g. `--gapplication-service`).
+const CLI_FLAGS: &[&str] = &[
+    "-d",
+    "--download",
+    "--yt-dlp-version",
+    "-h",
+    "--help",
+    "-V",
+    "--version",
+];
+
+/// Run headless mode when a CLI flag is present. Returns true when the
+/// process should exit instead of opening the GUI.
+pub fn run_if_requested() -> bool {
+    let requested = std::env::args().skip(1).any(|arg| {
+        let flag = arg.split('=').next().unwrap_or(&arg);
+        CLI_FLAGS.contains(&flag)
+    });
+    if !requested {
+        return false;
+    }
 
     let cli = Cli::parse();
 
@@ -69,12 +84,13 @@ fn main() {
             Some(v) => println!("yt-dlp {v}"),
             None => println!("yt-dlp not installed"),
         }
-        return;
+        return true;
     }
 
     let Some(url) = cli.download else {
-        eprintln!("No action. Use --download <URL> (the GUI is a separate binary).");
-        std::process::exit(2);
+        // Only --help/--version reach here, and clap already exited for
+        // those; anything else means "open the GUI".
+        return false;
     };
 
     std::process::exit(run_download(

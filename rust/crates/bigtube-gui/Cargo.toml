@@ -7,7 +7,7 @@ authors.workspace = true
 description = "BigTube GTK4/libadwaita GUI (Rust port)"
 
 [[bin]]
-name = "bigtube-gui"
+name = "bigtube"
 path = "src/main.rs"
 
 [dependencies]
@@ -18,6 +18,7 @@ adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-channel = "2"
+clap = { version = "4", features = ["derive"] }
 ureq = "2"
 # QR matrix only (no image/svg renderers); we draw it with cairo.
 qrcode = { version = "0.14", default-features = false }

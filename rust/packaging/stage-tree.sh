@@ -7,8 +7,7 @@ set -euo pipefail
 
 stage="${1:?usage: stage-tree.sh <stage-dir>}"
 
-install -Dm755 rust/target/release/bigtube-gui "$stage/usr/bin/bigtube-gui"
-install -Dm755 rust/target/release/bigtube     "$stage/usr/bin/bigtube"
+install -Dm755 rust/target/release/bigtube "$stage/usr/bin/bigtube"
 
 install -Dm644 rust/packaging/io.github.eltonfabricio10.bigtube.desktop \
   "$stage/usr/share/applications/io.github.eltonfabricio10.bigtube.desktop"

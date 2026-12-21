@@ -113,7 +113,7 @@
 | **FFmpeg** | Conversion multimédia |
 | **Cargo** | Compilation et gestion des dépendances |
 
-> Le projet est un workspace Cargo composé de trois crates : **`bigtube-core`** (logique/moteur), **`bigtube-cli`** (binaire `bigtube` sans interface) et **`bigtube-gui`** (interface graphique `bigtube-gui`).
+> Le projet est un workspace Cargo composé de deux crates : **`bigtube-core`** (logique/moteur) et **`bigtube-gui`** (le binaire unique `bigtube` : sans argument ouvre l'interface, `-d <url>` télécharge sans fenêtre).
 
 ---
 
@@ -162,13 +162,13 @@ cd bigtube/rust
 cargo build --release --locked
 
 # Les binaires se trouvent dans rust/target/release/
-./target/release/bigtube-gui      # interface graphique
+./target/release/bigtube          # interface graphique
 ./target/release/bigtube --help   # mode sans interface (CLI)
 ```
 
 Pour installer à l'échelle du système depuis une compilation locale :
 ```bash
-sudo install -Dm755 target/release/bigtube-gui /usr/bin/bigtube-gui
+sudo install -Dm755 target/release/bigtube /usr/bin/bigtube
 sudo install -Dm755 target/release/bigtube     /usr/bin/bigtube
 sudo install -Dm644 ../assets/bigtube.svg /usr/share/icons/hicolor/scalable/apps/bigtube.svg
 sudo install -Dm644 ../assets/bigtube.png /usr/share/icons/hicolor/512x512/apps/bigtube.png
@@ -183,12 +183,12 @@ BigTube fournit **deux binaires** :
 
 | Binaire | Rôle |
 |--------|------|
-| `bigtube-gui` | Ouvre l'interface graphique |
+| `bigtube` | Ouvre l'interface graphique |
 | `bigtube` | Mode sans interface (téléchargement directement depuis le terminal, sans interface graphique) |
 
 ### Interface graphique
 ```bash
-bigtube-gui      # ouvre la fenêtre BigTube
+bigtube          # ouvre la fenêtre BigTube
 ```
 
 ### Mode sans interface (`bigtube`)
@@ -209,7 +209,7 @@ bigtube -d <URL> [options]
 
 ### Exemples
 ```bash
-bigtube-gui                                      # opens the GUI
+bigtube                                          # opens the GUI
 bigtube -d https://youtube.com/watch?v=...       # headless download
 bigtube -d <url> -o ~/Music --audio-only         # headless MP3 audio
 bigtube -d <url> --format "bestvideo+bestaudio"  # custom format

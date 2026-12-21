@@ -98,15 +98,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "bigtube-cli"
-version = "2.4.85"
-dependencies = [
- "bigtube-core",
- "clap",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "bigtube-core"
 version = "2.4.85"
 dependencies = [
@@ -133,6 +124,7 @@ version = "2.4.85"
 dependencies = [
  "async-channel",
  "bigtube-core",
+ "clap",
  "gdk-pixbuf",
  "gettext-rs",
  "glib-build-tools",
