@@ -1,1 +1,28 @@
-usr/share/icons/hicolor/scalable/apps/bigtube.svg
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="play" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F0001C"/><stop offset=".32" stop-color="#A30016"/>
+      <stop offset=".65" stop-color="#57000D"/><stop offset="1" stop-color="#2E0208"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#56D9FF"/><stop offset="1" stop-color="#1687F8"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+      <feOffset dy="16"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".35"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  <clipPath id="play-clip"><rect x="102" y="167" width="820" height="690" rx="140"/></clipPath>
+  </defs>
+  <g filter="url(#shadow)">
+    <rect x="102" y="167" width="820" height="690" rx="140" fill="url(#play)"/>
+    <path d="M160 205 H864 Q922 205 922 263 V320 Q640 520 300 820 H160 Q102 820 102 762 V263 Q102 205 160 205Z" fill="#FFFFFF" opacity=".075" clip-path="url(#play-clip)"/>
+    <path d="M412 356 Q388 342 388 378 V646 Q388 682 418 664 L642 530 Q674 510 642 490Z" fill="#FFFFFF"/>
+  </g>
+  <g transform="translate(786 776)">
+    <circle cx="0" cy="0" r="186" fill="#0A2148" stroke="url(#blue)" stroke-width="22"/>
+    <path d="M0 -100 V48 M-68 -18 L0 58 L68 -18" fill="none" stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-78 98 H78" fill="none" stroke="#FFFFFF" stroke-width="32" stroke-linecap="round"/>
+  </g>
+</svg>

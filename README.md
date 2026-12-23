@@ -171,7 +171,8 @@ To install system-wide from a local build:
 sudo install -Dm755 target/release/bigtube /usr/bin/bigtube
 sudo install -Dm755 target/release/bigtube     /usr/bin/bigtube
 sudo install -Dm644 ../assets/bigtube.svg /usr/share/icons/hicolor/scalable/apps/bigtube.svg
-sudo install -Dm644 ../assets/bigtube.png /usr/share/icons/hicolor/512x512/apps/bigtube.png
+sudo install -d /usr/share/icons/hicolor/512x512/apps
+sudo rsvg-convert -w 512 -h 512 ../assets/bigtube.svg -o /usr/share/icons/hicolor/512x512/apps/bigtube.png
 sudo install -Dm644 packaging/io.github.eltonfabricio10.bigtube.desktop /usr/share/applications/io.github.eltonfabricio10.bigtube.desktop
 ```
 
