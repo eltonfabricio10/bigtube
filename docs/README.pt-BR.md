@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/eltonfabricio10/bigtube/main/assets/banner.png" alt="BigTube Banner" width="100%">
+  <img src="https://raw.githubusercontent.com/eltonfabricio10/bigtube/main/assets/banner.svg" alt="BigTube Banner" width="100%">
 </p>
 
 <p align="center">
