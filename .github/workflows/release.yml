@@ -167,7 +167,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential pkg-config gettext \
             libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev ruby ruby-dev
+            libgstreamer-plugins-base1.0-dev ruby ruby-dev librsvg2-bin
           gem install --no-document fpm
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain stable --profile minimal
@@ -243,6 +243,7 @@ jobs:
             ca-certificates curl git gcc pkgconf-pkg-config gettext make \
             gtk4-devel libadwaita-devel gstreamer1-devel \
             gstreamer1-plugins-base-devel ruby ruby-devel rpm-build \
+            librsvg2-tools \
             redhat-rpm-config
           gem install --no-document fpm
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -323,7 +324,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential pkg-config gettext \
-            file patchelf desktop-file-utils librsvg2-common \
+            file patchelf desktop-file-utils librsvg2-common librsvg2-bin \
             adwaita-icon-theme hicolor-icon-theme gtk-update-icon-cache \
             libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev \
