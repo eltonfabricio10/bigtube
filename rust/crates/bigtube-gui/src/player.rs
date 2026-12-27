@@ -1227,6 +1227,15 @@ pub fn build(
                     }
                 }
                 gst::MessageView::Error(err) => {
+                    // An error from a source that is no longer in the
+                    // pipeline belongs to the previous track: its proxy
+                    // was dropped on the switch, its souphttpsrc dies
+                    // with "streaming stopped, reason error (-5)", and
+                    // advancing here skips the NEW track (log
+                    // 2026-12-27, uridecodebin numbers climbing by 2).
+                    if !is_current_source(&p, err.src()) {
+                        return glib::ControlFlow::Continue;
+                    }
                     if !p.stream_active.replace(false) {
                         return glib::ControlFlow::Continue;
                     }
@@ -2238,6 +2247,33 @@ fn to_uri(url: &str) -> String {
 
 fn stream_uri(source: &StreamSource) -> String {
     to_uri(&source.url)
+}
+
+/// Whether a bus message source sits inside one of the player's
+/// current uridecodebin sources. Walks parents: the failing element
+/// is usually the souphttpsrc nested inside the decodebin.
+fn is_current_source(player: &Player, src: Option<&gst::Object>) -> bool {
+    let Some(src) = src else { return true };
+    let current: Vec<String> = player
+        .sources
+        .borrow()
+        .iter()
+        .map(|source| source.name().to_string())
+        .collect();
+    if current.is_empty() {
+        return true;
+    }
+    let mut node = Some(src.clone());
+    while let Some(object) = node {
+        if current
+            .iter()
+            .any(|name| name == &object.name().to_string())
+        {
+            return true;
+        }
+        node = object.parent();
+    }
+    false
 }
 
 fn configure_http_source(source: &gst::Element, headers: &[(String, String)]) {

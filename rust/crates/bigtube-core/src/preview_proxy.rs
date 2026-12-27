@@ -490,6 +490,9 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState, token: &str) {
     let first = match cached_chunk(state, start / CHUNK) {
         Ok(chunk) => chunk,
         Err(status) => {
+            if !state.shutdown.load(Ordering::SeqCst) {
+                tracing::warn!("preview proxy first chunk at byte {start} failed (HTTP {status})");
+            }
             respond_status(&mut stream, status);
             return;
         }
