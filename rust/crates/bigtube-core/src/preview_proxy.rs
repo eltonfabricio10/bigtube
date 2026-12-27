@@ -398,7 +398,11 @@ fn fetch_chunk_once(
                 .and_then(parse_content_range_total);
             let content_type = response.header("Content-Type").map(str::to_string);
             let mut body = Vec::new();
-            if response.into_reader().read_to_end(&mut body).is_err() {
+            if let Err(error) = response.into_reader().read_to_end(&mut body) {
+                tracing::warn!(
+                    "preview proxy upstream body read failed at byte {start}: {error} ({} bytes read)",
+                    body.len()
+                );
                 return None;
             }
             // A short body against a known total is a truncated transfer,
@@ -407,6 +411,10 @@ fn fetch_chunk_once(
                 if let Some(total) = total {
                     let expected = (end.min(total.saturating_sub(1)) + 1).saturating_sub(start);
                     if body.len() as u64 != expected {
+                        tracing::warn!(
+                            "preview proxy upstream short body at byte {start}: got {} of {expected} bytes",
+                            body.len()
+                        );
                         return None;
                     }
                 }
@@ -673,8 +681,10 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
                 break;
             }
             None => {
-                let mut state = state.state.lock().unwrap_or_else(|e| e.into_inner());
-                state.error = Some(502);
+                if !shutdown.load(Ordering::SeqCst) {
+                    let mut state = state.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.error = Some(502);
+                }
                 break;
             }
         }
