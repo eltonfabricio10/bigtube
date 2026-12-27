@@ -339,9 +339,17 @@ fn fetch_chunk(
     source: &StreamSource,
     start: u64,
     end: u64,
+    shutdown: &AtomicBool,
 ) -> Option<UpstreamChunk> {
     let mut last = None;
     for attempt in 0..FETCH_ATTEMPTS {
+        // A dropped proxy (track/playlist switch) must stop competing
+        // for the upstream immediately: googlevideo refuses parallel
+        // streams from one IP, so a zombie retry loop 403s the NEW
+        // track's chunks and playback skips (log 2026-12-27).
+        if shutdown.load(Ordering::SeqCst) {
+            return None;
+        }
         if attempt > 0 {
             let backoff_ms = (500u64 << (attempt - 1)).min(8_000);
             std::thread::sleep(Duration::from_millis(backoff_ms));
@@ -632,7 +640,7 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
             Some(total) => (start + CHUNK - 1).min(total - 1),
             None => start + CHUNK - 1,
         };
-        match fetch_chunk(&agent, &source, start, end) {
+        match fetch_chunk(&agent, &source, start, end, &shutdown) {
             Some(fetched) if fetched.status == 206 => {
                 let done = fetched.body.is_empty();
                 let written = done || state.cache.write_all_at(&fetched.body, start).is_ok();

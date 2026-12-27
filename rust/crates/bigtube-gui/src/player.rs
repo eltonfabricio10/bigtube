@@ -1425,6 +1425,11 @@ impl Player {
         // Stop the previous stream NOW so it doesn't keep playing (audio/video)
         // while we resolve/buffer the new one — the switch must be clean.
         let _ = self.pipeline.set_state(gst::State::Null);
+        // Drop the previous item's proxies NOW, not at start_stream:
+        // their downloaders would keep fetching (and retrying) against
+        // googlevideo while the new item resolves, and parallel streams
+        // from one IP get refused with 403.
+        self.preview_proxies.borrow_mut().clear();
 
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
