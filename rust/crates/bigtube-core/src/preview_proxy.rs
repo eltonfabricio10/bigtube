@@ -54,9 +54,9 @@ const DOWNLOAD_AHEAD_CHUNKS: u64 = 8;
 /// googlevideo intermittently answers 403 a few chunks into a long
 /// stream and then serves the same range again moments later (measured
 /// 2026-12-18 on an 83-minute video: cuts at 1-2 MiB, then the identical
-/// sequential requests succeeding), so retries back off over ~60 s
+/// sequential requests succeeding), so retries back off over ~30 s
 /// instead of giving up inside a second and making the player skip.
-const FETCH_ATTEMPTS: u32 = 20;
+const FETCH_ATTEMPTS: u32 = 8;
 
 /// Serializes upstream chunk requests across every proxy. Measured
 /// 2026-12-18 on an 83-minute video: video and audio downloading in
@@ -464,22 +464,8 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState, token: &str) {
         return;
     };
     if start >= total {
-        // The requested position is past the end of the stream. Wait briefly
-        // for the sequential download to reach it before giving up.
-        let mut guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut waited = 0u32;
-        while start >= total && waited < 10 && !guard.finished && guard.error.is_none() {
-            drop(guard);
-            std::thread::sleep(Duration::from_millis(100));
-            guard = state.state.lock().unwrap_or_else(|e| e.into_inner());
-            total = guard.total;
-            waited += 1;
-        }
-        drop(guard);
-        if start >= total.unwrap_or(0) {
-            respond_status(&mut stream, 416);
-            return;
-        }
+        respond_status(&mut stream, 416);
+        return;
     }
     let final_end = requested_end
         .map(|end| end.min(total - 1))
@@ -545,13 +531,6 @@ fn cached_chunk(state: &SharedState, index: u64) -> Result<Vec<u8>, u16> {
             }
             if let Some(total) = guard.total {
                 if index * CHUNK >= total {
-                    // The chunk is past the end of the stream. If the stream
-                    // hasn't finished downloading yet, wait a moment for it
-                    // to arrive; otherwise return 416.
-                    if !guard.finished && guard.error.is_none() {
-                        guard = state.ready.wait(guard).unwrap_or_else(|e| e.into_inner());
-                        continue;
-                    }
                     break Err(416);
                 }
             }
