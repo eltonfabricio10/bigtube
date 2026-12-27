@@ -1450,6 +1450,9 @@ impl Player {
         // googlevideo while the new item resolves, and parallel streams
         // from one IP get refused with 403.
         self.preview_proxies.borrow_mut().clear();
+        // Forget the old sources too, so their late errors are
+        // recognized as stale instead of advancing the new queue.
+        self.sources.borrow_mut().clear();
 
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
@@ -2261,7 +2264,10 @@ fn is_current_source(player: &Player, src: Option<&gst::Object>) -> bool {
         .map(|source| source.name().to_string())
         .collect();
     if current.is_empty() {
-        return true;
+        // No current source: any error is from a removed one, and the
+        // queue may already hold the next playlist (log 2026-12-27,
+        // uridecodebin0 skipping the first track of a fresh session).
+        return false;
     }
     let mut node = Some(src.clone());
     while let Some(object) = node {
