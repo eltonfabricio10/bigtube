@@ -269,6 +269,12 @@ pub struct Player {
     // skip a broken track (e.g. an expired URL that errors instead of ending
     // cleanly) without looping forever when every item fails.
     error_streak: Cell<usize>,
+    // True only while the current item's stream is actually started.
+    // Bus EOS/Error messages queued by the PREVIOUS item (pipeline set to
+    // Null, sources removed) must not advance the queue: with video+audio
+    // sources that was 2-3 stale messages skipping the first tracks of a
+    // Play All (reported 2026-12-27).
+    stream_active: Cell<bool>,
     // Local bounded-range proxies serving the current googlevideo streams;
     // they must outlive playback, so they live here until the next item.
     preview_proxies: RefCell<Vec<PreviewProxy>>,
@@ -766,6 +772,7 @@ pub fn build(
         index: Cell::new(0),
         paused_by_user: Cell::new(false),
         error_streak: Cell::new(0),
+        stream_active: Cell::new(false),
         preview_proxies: RefCell::new(Vec::new()),
         now_playing: NowPlaying::new(),
         repeat_mode: Cell::new(RepeatMode::Off),
@@ -1211,17 +1218,26 @@ pub fn build(
                     }
                 }
                 gst::MessageView::Eos(_) => {
+                    if !p.stream_active.replace(false) {
+                        return glib::ControlFlow::Continue;
+                    }
                     let advanced = p.advance_after_eos();
                     if !advanced {
                         p.stop();
                     }
                 }
                 gst::MessageView::Error(err) => {
+                    if !p.stream_active.replace(false) {
+                        return glib::ControlFlow::Continue;
+                    }
                     let error = err.error().to_string();
                     tracing::error!("GStreamer error: {error}");
-                    if is_access_block_error(&error) {
-                        (p.on_stream_error)(StreamError::AccessBlocked);
-                    }
+                    // No bot-block dialog from a mid-playback pipeline
+                    // error: a dropped connection also surfaces here as
+                    // Forbidden/502 from the proxy, and blaming YouTube
+                    // for a network failure misleads (reported
+                    // 2026-12-27). Explicit blocks are reported by the
+                    // extraction path, which sees yt-dlp's own wording.
                     p.handle_stream_error();
                 }
                 _ => {}
@@ -1404,6 +1420,7 @@ impl Player {
 
         // Bump the generation; drop any in-flight resolution.
         let gen = self.token.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stream_active.set(false);
 
         // Stop the previous stream NOW so it doesn't keep playing (audio/video)
         // while we resolve/buffer the new one — the switch must be clean.
@@ -1538,6 +1555,12 @@ impl Player {
             },
         };
         self.sources.replace(sources);
+        // Drop EOS/Error messages still queued from the previous item so
+        // they cannot skip this track before it even starts.
+        if let Some(bus) = self.pipeline.bus() {
+            bus.set_flushing(true);
+            bus.set_flushing(false);
+        }
         if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
             tracing::warn!("could not start media pipeline: {error}");
             let _ = self.pipeline.set_state(gst::State::Null);
@@ -1547,6 +1570,7 @@ impl Player {
             self.set_loading(false);
             return;
         }
+        self.stream_active.set(true);
         self.set_play_icon("bigtube-media-playback-pause-symbolic");
     }
 
@@ -1950,6 +1974,7 @@ impl Player {
     fn stop(&self) {
         // Invalidate any pending resolution and clear the queue.
         self.token.fetch_add(1, Ordering::SeqCst);
+        self.stream_active.set(false);
         self.queue.replace(Vec::new());
         self.index.set(0);
         // Clear the highlight: nothing is playing anymore.
@@ -2059,6 +2084,11 @@ impl Player {
         }
         self.sources.replace(sources);
         self.on_cache_files.set(true);
+        if let Some(bus) = self.pipeline.bus() {
+            bus.set_flushing(true);
+            bus.set_flushing(false);
+        }
+        self.stream_active.set(true);
         if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
             tracing::warn!("could not restart pipeline on cache files: {error}");
             return;
@@ -2194,16 +2224,6 @@ fn stream_uri(source: &StreamSource) -> String {
     to_uri(&source.url)
 }
 
-fn is_access_block_error(error: &str) -> bool {
-    let error = error.to_ascii_lowercase();
-    error.contains("forbidden")
-        || error.contains("too many requests")
-        || error.contains("http 403")
-        || error.contains("http 429")
-        || error.contains("status code 403")
-        || error.contains("status code 429")
-}
-
 fn configure_http_source(source: &gst::Element, headers: &[(String, String)]) {
     let mut extra_headers = gst::Structure::new_empty("headers");
     let mut has_extra_headers = false;
@@ -2303,13 +2323,5 @@ mod tests {
             headers.get::<String>("Referer").unwrap(),
             "https://www.youtube.com/"
         );
-    }
-
-    #[test]
-    fn gstreamer_access_blocks_use_cookie_guidance() {
-        assert!(is_access_block_error("Forbidden"));
-        assert!(is_access_block_error("HTTP Error 403: Forbidden"));
-        assert!(is_access_block_error("HTTP 429: Too Many Requests"));
-        assert!(!is_access_block_error("Connection timed out"));
     }
 }

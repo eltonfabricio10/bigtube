@@ -51,8 +51,9 @@ pub fn summarize_error_detail(input: &str) -> String {
     sanitize_error_detail(&detail)
 }
 
-pub fn is_youtube_block_error(input: &str) -> bool {
-    let input = input.to_ascii_lowercase();
+/// Explicit sign-in/bot-check wording: the only block evidence strong
+/// enough to outrank a network failure in the same output.
+fn is_explicit_bot_block(input: &str) -> bool {
     [
         "confirm you're not a bot",
         "confirm you are not a bot",
@@ -60,12 +61,30 @@ pub fn is_youtube_block_error(input: &str) -> bool {
         "not a bot",
         "login_required",
         "login required",
+        "sign in to view",
+    ]
+    .iter()
+    .any(|pattern| input.contains(pattern))
+}
+
+pub fn is_youtube_block_error(input: &str) -> bool {
+    let input = input.to_ascii_lowercase();
+    if is_explicit_bot_block(&input) {
+        return true;
+    }
+    // A dropped connection makes yt-dlp print generic lines ("Unable to
+    // download webpage", "Video unavailable", HTTP 403 from a captive
+    // portal...) that used to be reported as a YouTube block. When the
+    // output shows a network failure, that is the cause to report.
+    if is_network_error(&input) {
+        return false;
+    }
+    [
         "too many requests",
         "http error 401",
         "http error 403",
         "403 forbidden",
         "http error 429",
-        "sign in to view",
         "members-only",
         "members only",
         "age-restricted",
@@ -84,6 +103,7 @@ pub fn is_network_error(input: &str) -> bool {
     let input = input.to_ascii_lowercase();
     [
         "unable to download",
+        "urlopen error",
         "connection",
         "timed out",
         "timeout",
@@ -91,11 +111,12 @@ pub fn is_network_error(input: &str) -> bool {
         "temporary failure in name resolution",
         "could not resolve",
         "name or service not known",
+        "getaddrinfo",
+        "errno",
         "dns",
         "ssl:",
         "tls",
         "http error 5",
-        "http error 429",
     ]
     .iter()
     .any(|pattern| input.contains(pattern))
@@ -183,6 +204,20 @@ mod tests {
         assert!(!is_youtube_block_error("Connection timed out"));
         assert!(is_network_error("Connection timed out"));
         assert!(!is_network_error("Sign in to confirm you're not a bot"));
+        // Internet down: generic lines must not read as a YouTube block.
+        assert!(!is_youtube_block_error(
+            "ERROR: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>"
+        ));
+        assert!(!is_youtube_block_error(
+            "ERROR: [youtube] x: Video unavailable. Unable to download API page: Connection reset by peer"
+        ));
+        assert!(is_network_error(
+            "Unable to download webpage: <urlopen error [Errno -2] Name or service not known>"
+        ));
+        // Explicit bot wording still wins even beside network noise.
+        assert!(is_youtube_block_error(
+            "Sign in to confirm you're not a bot (connection closed)"
+        ));
     }
 
     #[test]
