@@ -788,17 +788,28 @@ fn vcodec_prefix(codec: &str) -> Option<&'static str> {
 /// stream at that height, only then any best.
 ///
 /// Composite selectors (the virtual MKV/best entries, anything already carrying
-/// `+` or `/`) and empty ids are returned unchanged.
+/// `+` or `/`) are validated and returned with a safe fallback appended.
+/// Empty ids return an empty string so callers can detect invalid input.
 pub fn video_selector(format_id: &str, height: i64, codec: &str) -> String {
-    if format_id.is_empty() || format_id.contains('+') || format_id.contains('/') {
-        return format_id.to_string();
+    if format_id.is_empty() {
+        return String::new();
     }
     if height <= 0 {
         return format!("{format_id}+bestaudio/best");
     }
+    // Composite selectors (MKV shortcuts, `bestvideo+bestaudio/best`, etc.) are
+    // passed through but appended with a height-aware fallback so an unavailable
+    // exact id never silently drops to ~360p.
+    let mut chain = if format_id.contains('+') || format_id.contains('/') {
+        format!(
+            "{format_id}/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+            h = height
+        )
+    } else {
+        format!("{format_id}+bestaudio")
+    };
     // Codec-constrained fallbacks come first so the downloaded file matches the
     // codec shown in the dialog; generic height fallbacks remain as a last resort.
-    let mut chain = format!("{format_id}+bestaudio");
     if let Some(vc) = vcodec_prefix(codec) {
         chain.push_str(&format!(
             "/bestvideo[height<={h}][vcodec^={vc}]+bestaudio\

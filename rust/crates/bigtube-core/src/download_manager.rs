@@ -67,6 +67,10 @@ struct Inner {
     scheduled: Vec<Task>,
     seq: u64,
     shutting_down: bool,
+    /// True while a `process_queue` drain is in progress. A drain loops until
+    /// the queue is empty or full, so a second concurrent caller would only
+    /// duplicate work; skip it and let the in-flight drain pick up new entries.
+    draining: bool,
 }
 
 fn has_capacity(inner: &Inner, max: i64) -> bool {
@@ -89,6 +93,7 @@ impl DownloadManager {
                 scheduled: Vec::new(),
                 seq: 0,
                 shutting_down: false,
+                draining: false,
             })),
             wake: Arc::new((Mutex::new(false), Condvar::new())),
         });
@@ -179,6 +184,12 @@ impl DownloadManager {
     fn enqueue(self: &Arc<Self>, task: Task) {
         {
             let mut inner = self.lock_inner();
+            // Skip if a drain is already in progress to avoid duplicate work.
+            if inner.draining {
+                drop(inner);
+                self.process_queue();
+                return;
+            }
             inner.seq += 1;
             let seq = inner.seq;
             let priority = task.priority;
@@ -188,6 +199,7 @@ impl DownloadManager {
                 seq,
                 task,
             });
+            inner.draining = true;
             drop(inner);
             progress(Progress::status(StatusCode::Queued));
         }
@@ -200,6 +212,7 @@ impl DownloadManager {
             let task = {
                 let mut inner = self.lock_inner();
                 if !has_capacity(&inner, max) {
+                    inner.draining = false;
                     return;
                 }
                 match inner.pending.pop() {
@@ -207,7 +220,10 @@ impl DownloadManager {
                         inner.starting += 1;
                         entry.task
                     }
-                    None => return,
+                    None => {
+                        inner.draining = false;
+                        return;
+                    }
                 }
             };
             self.start_task(task);

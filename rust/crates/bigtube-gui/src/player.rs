@@ -2002,6 +2002,20 @@ impl Player {
     }
 
     fn do_seek(self: &Rc<Self>, target: f64) {
+        // If we already swapped to cache files, try seeking directly first.
+        if self.on_cache_files.get() {
+            match self.pipeline.seek_simple(
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                gst::ClockTime::from_seconds(target as u64),
+            ) {
+                Ok(()) => {
+                    tracing::debug!("seek to {target:.0}s ok (cache files)");
+                    return;
+                }
+                Err(error) => tracing::warn!("seek to {target:.0}s failed on cache files: {error}"),
+            }
+        }
+        // Try the direct HTTP seek first.
         match self.pipeline.seek_simple(
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
             gst::ClockTime::from_seconds(target as u64),
