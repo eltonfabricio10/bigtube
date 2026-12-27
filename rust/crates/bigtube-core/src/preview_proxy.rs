@@ -363,6 +363,11 @@ fn fetch_chunk(
             Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
                 last = Some(chunk)
             }
+            // Transport failure (reset/timeout): retry like a refusal.
+            // Returning at once turned a one-off reset at the second
+            // chunk into a 502 and a skipped track (log 2026-12-27),
+            // despite the retry this function promises.
+            None => {}
             other => return other,
         }
     }
