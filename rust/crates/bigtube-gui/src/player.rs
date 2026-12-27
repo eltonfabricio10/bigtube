@@ -1231,7 +1231,18 @@ pub fn build(
                         return glib::ControlFlow::Continue;
                     }
                     let error = err.error().to_string();
-                    tracing::error!("GStreamer error: {error}");
+                    // Debug + source name the element that failed; the
+                    // plain error alone ("Internal data stream error")
+                    // cannot tell a proxy truncation from a decoder
+                    // failure (one unexplained skip, 2026-12-27).
+                    let dbg_info = err.debug().unwrap_or_default();
+                    let source = err
+                        .src()
+                        .map(|src| src.name().to_string())
+                        .unwrap_or_default();
+                    tracing::error!(
+                        "GStreamer error: {error} (source: {source}, debug: {dbg_info})"
+                    );
                     // No bot-block dialog from a mid-playback pipeline
                     // error: a dropped connection also surfaces here as
                     // Forbidden/502 from the proxy, and blaming YouTube

@@ -102,6 +102,7 @@ struct Shared {
     state: Mutex<ProxyState>,
     ready: Condvar,
     cache: Arc<File>,
+    shutdown: Arc<AtomicBool>,
 }
 
 type SharedState = Arc<Shared>;
@@ -233,6 +234,7 @@ fn start_proxy(source: &StreamSource) -> Option<PreviewProxy> {
         state: Mutex::new(ProxyState::default()),
         ready: Condvar::new(),
         cache: Arc::new(cache),
+        shutdown: shutdown.clone(),
     });
     {
         let source = source.clone();
@@ -334,8 +336,15 @@ struct UpstreamChunk {
 /// Fetch one bounded chunk, retrying transient refusals (403/429/5xx and
 /// network errors) with a short backoff. A chunk that keeps refusing is
 /// returned as-is so the caller can pass the status through.
+fn make_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .build()
+}
+
 fn fetch_chunk(
-    agent: &ureq::Agent,
+    agent: &mut ureq::Agent,
     source: &StreamSource,
     start: u64,
     end: u64,
@@ -361,7 +370,16 @@ fn fetch_chunk(
         match fetched {
             Some(chunk) if chunk.status == 206 => return Some(chunk),
             Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
-                last = Some(chunk)
+                last = Some(chunk);
+                // A connection googlevideo has turned against keeps
+                // refusing every retry on it (403 at the second chunk,
+                // log 2026-12-27). Halfway through the attempts, drop
+                // the agent so the rest ride a fresh connection; the
+                // measured same-connection rule is about the happy
+                // path, not about insisting on a poisoned one.
+                if attempt == FETCH_ATTEMPTS / 2 {
+                    *agent = make_agent();
+                }
             }
             // Transport failure (reset/timeout): retry like a refusal.
             // Returning at once turned a one-off reset at the second
@@ -526,10 +544,15 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState, token: &str) {
             Ok(next) => chunk = next,
             Err(status) => {
                 // Truncated body: closing here surfaces as a stream error
-                // in GStreamer instead of a silent hang.
-                tracing::warn!(
-                    "preview proxy upstream stopped at byte {position} of {total} (HTTP {status})"
-                );
+                // in GStreamer instead of a silent hang. A shutdown abort
+                // (track/playlist switch) is not an upstream failure and
+                // must not log as one (log 2026-12-27: finished download
+                // surfaced here as HTTP 502 on every switch).
+                if !state.shutdown.load(Ordering::SeqCst) {
+                    tracing::warn!(
+                        "preview proxy upstream stopped at byte {position} of {total} (HTTP {status})"
+                    );
+                }
                 return;
             }
         }
@@ -585,10 +608,7 @@ fn cached_chunk(state: &SharedState, index: u64) -> Result<Vec<u8>, u16> {
 fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc<AtomicBool>) {
     // One agent for the whole stream: its connection pool reuses the
     // keep-alive connection across chunks (see fetch_chunk_once).
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
+    let mut agent = make_agent();
     let mut index = 0u64;
     loop {
         if shutdown.load(Ordering::SeqCst) {
@@ -653,7 +673,7 @@ fn download_sequentially(source: StreamSource, state: SharedState, shutdown: Arc
             Some(total) => (start + CHUNK - 1).min(total - 1),
             None => start + CHUNK - 1,
         };
-        match fetch_chunk(&agent, &source, start, end, &shutdown) {
+        match fetch_chunk(&mut agent, &source, start, end, &shutdown) {
             Some(fetched) if fetched.status == 206 => {
                 let done = fetched.body.is_empty();
                 let written = done || state.cache.write_all_at(&fetched.body, start).is_ok();
