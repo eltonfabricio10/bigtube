@@ -1488,16 +1488,26 @@ impl Player {
     fn resolve_preview(self: &Rc<Self>, item: QueueItem, gen: u64) {
         self.artist_lbl.set_text(&tr("Buffering..."));
         self.set_loading(true);
-        let (tx, rx) = async_channel::bounded::<Result<StreamUrls, StreamError>>(1);
+        let (tx, rx) = async_channel::bounded::<Option<Result<StreamUrls, StreamError>>>(1);
         let url_thread = item.url.clone();
+        let token = self.token.clone();
         std::thread::spawn(move || {
-            let _ = tx.send_blocking(extract_stream_urls(&url_thread));
+            // Rapid clicks: only the last one extracts. Spawning a
+            // yt-dlp per click piles up extractions that compete for
+            // the network and freeze the preview on the first frame
+            // (reported 2026-12-27).
+            std::thread::sleep(Duration::from_millis(300));
+            if token.load(Ordering::SeqCst) != gen {
+                let _ = tx.send_blocking(None);
+                return;
+            }
+            let _ = tx.send_blocking(Some(extract_stream_urls(&url_thread)));
         });
 
         let this = self.clone();
         let artist = item.artist.clone();
         glib::spawn_future_local(async move {
-            let Ok(result) = rx.recv().await else {
+            let Ok(Some(result)) = rx.recv().await else {
                 return;
             };
             if this.token.load(Ordering::SeqCst) != gen {

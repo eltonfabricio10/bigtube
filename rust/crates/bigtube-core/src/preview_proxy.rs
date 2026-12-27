@@ -337,9 +337,13 @@ struct UpstreamChunk {
 /// network errors) with a short backoff. A chunk that keeps refusing is
 /// returned as-is so the caller can pass the status through.
 fn make_agent() -> ureq::Agent {
+    // Read timeout is per socket read, not per chunk: 60s let a hung
+    // upstream freeze the preview on the first frame in silence for
+    // minutes across retries (slow/oscillating network, 2026-12-27).
+    // 15s still rides out a slow link delivering a 1 MiB chunk.
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
+        .timeout_read(Duration::from_secs(15))
         .build()
 }
 
@@ -370,6 +374,11 @@ fn fetch_chunk(
         match fetched {
             Some(chunk) if chunk.status == 206 => return Some(chunk),
             Some(chunk) if chunk.status == 403 || chunk.status == 429 || chunk.status >= 500 => {
+                tracing::warn!(
+                    "preview proxy chunk at byte {start} refused HTTP {} (attempt {}/{FETCH_ATTEMPTS})",
+                    chunk.status,
+                    attempt + 1
+                );
                 last = Some(chunk);
                 // A connection googlevideo has turned against keeps
                 // refusing every retry on it (403 at the second chunk,
@@ -385,7 +394,12 @@ fn fetch_chunk(
             // Returning at once turned a one-off reset at the second
             // chunk into a 502 and a skipped track (log 2026-12-27),
             // despite the retry this function promises.
-            None => {}
+            None => {
+                tracing::warn!(
+                    "preview proxy chunk at byte {start} failed (attempt {}/{FETCH_ATTEMPTS})",
+                    attempt + 1
+                );
+            }
             other => return other,
         }
     }
