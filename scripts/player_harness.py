@@ -40,6 +40,20 @@ def make_media(directory):
             os.path.join(directory, "video.mp4")])
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=880", "-t", "30",
             "-c:a", "aac", os.path.join(directory, "audio.m4a")])
+    make_orient(directory)
+
+
+def make_orient(directory):
+    # Asymmetric frame: red top half, blue bottom half. A solid color
+    # cannot prove orientation (2026-12-28: miniature upside down).
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "color=red:size=640x360:rate=25",
+         "-f", "lavfi", "-i", "sine=frequency=440", "-t", "30",
+         "-vf", "drawbox=x=0:y=ih/2:w=iw:h=ih/2:color=blue:t=fill",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+         "-shortest", os.path.join(directory, "orient.mp4")],
+        check=True)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -110,6 +124,8 @@ def main():
         for name in os.listdir(reuse):
             if name.endswith((".mp4", ".m4a")):
                 shutil.copy(os.path.join(reuse, name), work)
+        if not os.path.isfile(os.path.join(work, "orient.mp4")):
+            make_orient(work)
     else:
         make_media(work)
     Handler.directory = work

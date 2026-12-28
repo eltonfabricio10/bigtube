@@ -458,7 +458,11 @@ impl RenderContext {
             h: height,
             internal_format: 0,
         };
-        let mut flip: c_int = 1;
+        // No flip: mpv draws into our own texture and GTK samples it
+        // as a paintable. flip=1 was for the old GtkGLArea default
+        // framebuffer and put the shared texture upside down in both
+        // the miniature and the window (2026-12-28).
+        let mut flip: c_int = 0;
         let mut block: c_int = 0;
         let mut params = [
             MpvRenderParam {

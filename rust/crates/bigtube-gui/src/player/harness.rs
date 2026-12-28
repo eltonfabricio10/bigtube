@@ -133,6 +133,89 @@ fn idle_thumb_metrics(player: &Player, dir: &str, file: &str) -> (f64, usize) {
     (mean, icon_pixels)
 }
 
+/// Orientation of the asymmetric test frame (red top, blue bottom)
+/// inside a widget's on-screen bounds: (top_is_red, bottom_is_blue).
+/// A solid color cannot prove orientation — the miniature shipped
+/// upside down on 2026-12-28 behind a green solid-red scenario.
+#[cfg(debug_assertions)]
+fn orientation_in_bounds(player: &Player, dir: &str, file: &str) -> (bool, bool) {
+    let path = std::path::Path::new(dir).join(file);
+    if std::process::Command::new("scrot")
+        .arg("-o")
+        .arg(&path)
+        .status()
+        .map(|st| !st.success())
+        .unwrap_or(true)
+    {
+        return (false, false);
+    }
+    let Some(root) = player.thumb_stack.root() else {
+        return (false, false);
+    };
+    let Some(bounds) = player.thumb_stack.compute_bounds(&root) else {
+        return (false, false);
+    };
+    let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file(&path) else {
+        return (false, false);
+    };
+    let pixels = pixbuf.read_pixel_bytes();
+    let channels = pixbuf.n_channels().max(3) as usize;
+    let rowstride = pixbuf.rowstride().max(0) as usize;
+    let (x, y) = (bounds.x() as i32, bounds.y() as i32);
+    let (w, h) = (bounds.width() as i32, bounds.height() as i32);
+    let sample = |py: i32| -> (i32, i32) {
+        let px = x + w / 2;
+        if px < 0 || py < 0 || px >= pixbuf.width() || py >= pixbuf.height() {
+            return (0, 0);
+        }
+        let i = py as usize * rowstride + px as usize * channels;
+        (pixels[i] as i32, pixels[i + 2] as i32)
+    };
+    let (top_r, top_b) = sample(y + h / 4);
+    let (bot_r, bot_b) = sample(y + 3 * h / 4);
+    eprintln!(
+        "orientation {file} bounds={x},{y} {w}x{h} top=({top_r},{top_b}) bottom=({bot_r},{bot_b})"
+    );
+    (top_r > 150 && top_b < 80, bot_b > 150 && bot_r < 80)
+}
+
+/// Whole-screen red/blue centroids for the video window: red above
+/// blue means upright, whichever window holds the frame.
+#[cfg(debug_assertions)]
+fn orientation_on_screen(dir: &str, file: &str) -> bool {
+    let path = std::path::Path::new(dir).join(file);
+    if std::process::Command::new("scrot")
+        .arg("-o")
+        .arg(&path)
+        .status()
+        .map(|st| !st.success())
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file(&path) else {
+        return false;
+    };
+    let pixels = pixbuf.read_pixel_bytes();
+    let channels = pixbuf.n_channels().max(3) as usize;
+    let rowstride = pixbuf.rowstride().max(0) as usize;
+    let width = pixbuf.width().max(0) as usize;
+    let (mut red_y, mut red_n, mut blue_y, mut blue_n) = (0u64, 0u64, 0u64, 0u64);
+    for (row, line) in pixels.chunks_exact(rowstride.max(1)).enumerate() {
+        for px in line[..width * channels].chunks_exact(channels) {
+            if px[0] > 150 && px[1] < 80 && px[2] < 80 {
+                red_y += row as u64;
+                red_n += 1;
+            } else if px[2] > 150 && px[0] < 80 && px[1] < 80 {
+                blue_y += row as u64;
+                blue_n += 1;
+            }
+        }
+    }
+    eprintln!("orientation {file} red={red_n} blue={blue_n}");
+    red_n > 20_000 && blue_n > 20_000 && red_y / red_n.max(1) < blue_y / blue_n.max(1)
+}
+
 #[cfg(debug_assertions)]
 fn run_self_test(player: Rc<Player>, dir: String, http: String) {
     // The black miniature was a dark-theme report; reproduce that
@@ -191,6 +274,14 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
         Step {
             name: "flaky-server",
             timeout_secs: 40,
+        },
+        Step {
+            name: "orientation-miniature",
+            timeout_secs: 15,
+        },
+        Step {
+            name: "orientation-window",
+            timeout_secs: 15,
         },
         Step {
             name: "video-window-frame",
@@ -327,6 +418,12 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
                 "flaky-server" => {
                     tick_player.start_stream(&format!("{http}/flaky.mp4"), None);
                 }
+                "orientation-miniature" => {
+                    tick_player.play_local(&format!("{dir}/orient.mp4"), "Orient", "Test");
+                }
+                "orientation-window" => {
+                    tick_player.present_video_window();
+                }
                 "video-window-frame" => {
                     tick_player.present_video_window();
                     tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
@@ -432,6 +529,20 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
             "flaky-server" => pos > 3.0 || !tick_player.stream_active.get(),
             // Window opens with the GL surface in the overlay and a
             // non-black frame (the 2026-12-28 black-window report).
+            "orientation-miniature" => {
+                if pos > 1.0 && *waited_ms > 1000 {
+                    let (top, bottom) =
+                        orientation_in_bounds(&tick_player, &dir, "orientation-mini.png");
+                    top && bottom
+                } else {
+                    false
+                }
+            }
+            "orientation-window" => {
+                *waited_ms > 1000
+                    && tick_player.video_window_open.get()
+                    && orientation_on_screen(&dir, "orientation-window.png")
+            }
             "video-window-frame" => {
                 let color = surface_has_color();
                 if *waited_ms == 2000 {
