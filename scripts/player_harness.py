@@ -51,14 +51,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.lstrip("/").split("?")[0]
-        if name == "closed.mp4":
-            # googlevideo rules: only closed ranges are served.
-            import re as _re
-            if not _re.match(r"bytes=\d+-\d+$", self.headers.get("Range", "")):
-                self.send_response(403)
-                self.end_headers()
-                return
-            name = "local.mp4"
         if name == "flaky.mp4":
             name = "local.mp4"
             Handler.flaky_hits += 1
@@ -112,7 +104,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main():
     work = tempfile.mkdtemp(prefix="bigtube-player-test-")
     print(f"work dir: {work}")
-    make_media(work)
+    reuse = os.environ.get("BIGTUBE_HARNESS_MEDIA")
+    if reuse and os.path.isfile(os.path.join(reuse, "local.mp4")):
+        import shutil
+        for name in os.listdir(reuse):
+            if name.endswith((".mp4", ".m4a")):
+                shutil.copy(os.path.join(reuse, name), work)
+    else:
+        make_media(work)
     Handler.directory = work
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
@@ -121,7 +120,6 @@ def main():
     env = dict(os.environ)
     env["BIGTUBE_PLAYER_TEST_DIR"] = work
     env["BIGTUBE_PLAYER_TEST_HTTP"] = f"http://127.0.0.1:{port}"
-    env["BIGTUBE_PREVIEW_FORCE_PROXY"] = "1"
     env.setdefault("GSK_RENDERER", "cairo")
     # Isolated config/data so the harness never touches the real profile.
     env["XDG_CONFIG_HOME"] = os.path.join(work, "config")

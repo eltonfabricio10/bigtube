@@ -15,7 +15,7 @@ set -euo pipefail
 
 stage="${1:?usage: build-appimage.sh <stage-dir> <version>}"
 version="${2:?usage: build-appimage.sh <stage-dir> <version>}"
-appid="io.github.eltonfabricio10.bigtube"
+appid="io.bigtube.BigTube"
 
 workdir="${APPIMAGE_WORKDIR:-$PWD/.appimage}"
 tools="$workdir/tools"

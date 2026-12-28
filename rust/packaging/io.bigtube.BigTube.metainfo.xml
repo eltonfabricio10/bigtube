@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.bigtube.BigTube</id>
+  <name>BigTube</name>
+  <summary>Baixador universal de mídia para Linux</summary>
+  <summary xml:lang="en">Universal media downloader for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.bigtube">
+    <name>Elton Fabrício</name>
+  </developer>
+  <description>
+    <p>Baixe vídeos e áudios de sites de mídia com prévia integrada, fila de downloads e conversão de formato, numa interface simples em GTK4.</p>
+    <p xml:lang="en">Download video and audio from media sites with a built-in preview, download queue and format conversion, in a simple GTK4 interface.</p>
+    <p>Use com responsabilidade: baixe apenas conteúdo que você tem direito de baixar.</p>
+    <p xml:lang="en">Use responsibly: only download content you have the right to download.</p>
+  </description>
+  <launchable type="desktop-id">io.bigtube.BigTube.desktop</launchable>
+  <icon type="stock">bigtube</icon>
+  <url type="homepage">https://github.com/eltonfabricio10/bigtube</url>
+  <url type="bugtracker">https://github.com/eltonfabricio10/bigtube/issues</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>download</keyword>
+    <keyword>video</keyword>
+    <keyword>audio</keyword>
+    <keyword>yt-dlp</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -87,8 +87,7 @@ fn main() {
         // it warns on newer GTK: "Use GtkSettings:gtk-interface-color-scheme
         // instead", measured 2026-12-18).
         if let Some(display) = gtk::gdk::Display::default() {
-            gtk::IconTheme::for_display(&display)
-                .add_resource_path("/io/github/eltonfabricio10/bigtube/icons");
+            gtk::IconTheme::for_display(&display).add_resource_path("/io/bigtube/BigTube/icons");
         }
         load_css();
     });

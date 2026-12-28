@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/github/eltonfabricio10/bigtube/icons">
+  <gresource prefix="/io/bigtube/BigTube/icons">
     <file>scalable/actions/bigtube-alarm-symbolic.svg</file>
     <file>scalable/actions/bigtube-audio-volume-high-symbolic.svg</file>
     <file>scalable/actions/bigtube-audio-volume-low-symbolic.svg</file>

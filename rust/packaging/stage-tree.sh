@@ -9,8 +9,10 @@ stage="${1:?usage: stage-tree.sh <stage-dir>}"
 
 install -Dm755 rust/target/release/bigtube "$stage/usr/bin/bigtube"
 
-install -Dm644 rust/packaging/io.github.eltonfabricio10.bigtube.desktop \
-  "$stage/usr/share/applications/io.github.eltonfabricio10.bigtube.desktop"
+install -Dm644 rust/packaging/io.bigtube.BigTube.desktop \
+  "$stage/usr/share/applications/io.bigtube.BigTube.desktop"
+install -Dm644 rust/packaging/io.bigtube.BigTube.metainfo.xml \
+  "$stage/usr/share/metainfo/io.bigtube.BigTube.metainfo.xml"
 
 # The 512x512 PNG is generated from the SVG at packaging time, so the repo
 # keeps a single icon source (assets/bigtube.svg) and the PNG can never go
@@ -37,9 +39,9 @@ install -Dm644 assets/bigtube.svg \
 # Also install the icon under the app ID so the window icon (which KDE and others
 # resolve by app_id) shows up, not just the launcher icon.
 install -Dm644 "$icon_png" \
-  "$stage/usr/share/icons/hicolor/512x512/apps/io.github.eltonfabricio10.bigtube.png"
+  "$stage/usr/share/icons/hicolor/512x512/apps/io.bigtube.BigTube.png"
 install -Dm644 assets/bigtube.svg \
-  "$stage/usr/share/icons/hicolor/scalable/apps/io.github.eltonfabricio10.bigtube.svg"
+  "$stage/usr/share/icons/hicolor/scalable/apps/io.bigtube.BigTube.svg"
 
 for po in po/*.po; do
   [ -e "$po" ] || continue

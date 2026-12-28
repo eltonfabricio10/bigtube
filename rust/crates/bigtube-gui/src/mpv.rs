@@ -91,6 +91,7 @@ const RENDER_PARAM_API_TYPE: c_int = 1;
 const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const RENDER_PARAM_FLIP_Y: c_int = 4;
+const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
 #[link(name = "mpv")]
 extern "C" {
@@ -170,8 +171,11 @@ pub struct Mpv {
 impl Mpv {
     /// Create and initialize a handle configured for embedded preview:
     /// libmpv video output (rendered by us into a GtkGLArea), no OSC,
-    /// no key bindings, no yt-dlp of its own (URLs arrive resolved).
-    pub fn new() -> Result<Self, String> {
+    /// no key bindings. The ytdl hook stays ON: mpv itself resolves web
+    /// URLs through yt-dlp, the way big-multimedia plays YouTube
+    /// (measured 2026-12-28: our own visionos extraction + bounded-range
+    /// proxy took HTTP 403 on the second chunk and killed audio+video).
+    pub fn new(ytdl_path: Option<&str>) -> Result<Self, String> {
         // libmpv refuses a non-C LC_NUMERIC (mpv_create returns NULL);
         // GTK sets the locale from the environment at startup.
         unsafe {
@@ -191,24 +195,51 @@ impl Mpv {
         let mpv = Self { handle };
         for (name, value) in [
             ("vo", "libmpv"),
-            ("alpha", "no"),
             ("osc", "no"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),
-            ("ytdl", "no"),
+            ("ytdl", "yes"),
+            ("ytdl-format", "bv[height<=480]+ba/b[height<=480]"),
             ("idle", "yes"),
             ("keep-open", "no"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "64MiB"),
             ("demuxer-max-back-bytes", "32MiB"),
             ("audio-client-name", "BigTube"),
+            // big-multimedia apply_video_options, except hwdec: auto-safe
+            // delivered no frames under Xvfb here, preview is 480p.
             ("hwdec", "no"),
-            ("video-sync", "display-resample"),
+            ("gpu-hwdec-interop", "auto"),
+            ("dither-depth", "no"),
+            ("correct-downscaling", "no"),
+            ("sigmoid-upscaling", "no"),
+            ("linear-downscaling", "no"),
+            ("hdr-compute-peak", "no"),
+            ("scale", "bilinear"),
+            ("dscale", "bilinear"),
+            ("fbo-format", "rgba8"),
+            ("video-sync", "audio"),
+            ("video-timing-offset", "0"),
+            ("interpolation", "no"),
+            ("vd-lavc-dr", "auto"),
+            ("hwdec-extra-frames", "2"),
         ] {
             let rc = mpv.set_option(name, value);
             if rc < 0 {
                 tracing::warn!("mpv option {name}={value} refused: {}", error_string(rc));
+            }
+        }
+        if let Ok(log) = std::env::var("BIGTUBE_MPV_LOG") {
+            let _ = mpv.set_option("log-file", &log);
+            let _ = mpv.set_option("msg-level", "all=warn");
+        }
+        if let Some(path) = ytdl_path {
+            // Point the hook at the yt-dlp the app itself maintains.
+            let opts = format!("ytdl_hook-ytdl_path={path}");
+            let rc = mpv.set_option("script-opts", &opts);
+            if rc < 0 {
+                tracing::warn!("mpv script-opts refused: {}", error_string(rc));
             }
         }
         let rc = unsafe { mpv_initialize(handle) };
@@ -290,7 +321,7 @@ impl Mpv {
     }
 
     /// Load `url`, replacing whatever is playing. `audio_url` adds a
-    /// separate audio stream (visionos video+audio) in the same load,
+    /// separate audio stream in the same load,
     /// so the two start in sync instead of racing an `audio-add`.
     pub fn load(&self, url: &str, audio_url: Option<&str>) -> i32 {
         // `audio-files` is set before the load (and cleared after) so
@@ -300,10 +331,15 @@ impl Mpv {
             Some(audio) => {
                 self.set_property("audio-files", &escape_option_value(audio));
                 let rc = self.command(&["loadfile", url, "replace"]);
-                self.set_property("audio-files", "");
+                self.command(&["change-list", "audio-files", "clr"]);
                 rc
             }
-            None => self.command(&["loadfile", url, "replace"]),
+            None => {
+                // An empty-string audio-files entry left aid=no after a
+                // reload (harness 2026-12-28); clear the list properly.
+                self.command(&["change-list", "audio-files", "clr"]);
+                self.command(&["loadfile", url, "replace"])
+            }
         }
     }
 
@@ -419,6 +455,7 @@ impl RenderContext {
             internal_format: 0,
         };
         let mut flip: c_int = 1;
+        let mut block: c_int = 0;
         let mut params = [
             MpvRenderParam {
                 type_: RENDER_PARAM_OPENGL_FBO,
@@ -427,6 +464,10 @@ impl RenderContext {
             MpvRenderParam {
                 type_: RENDER_PARAM_FLIP_Y,
                 data: &mut flip as *mut c_int as *mut c_void,
+            },
+            MpvRenderParam {
+                type_: RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: &mut block as *mut c_int as *mut c_void,
             },
             MpvRenderParam {
                 type_: 0,
@@ -501,4 +542,70 @@ pub fn current_framebuffer() -> i32 {
     let mut fbo: c_int = 0;
     unsafe { get(GL_FRAMEBUFFER_BINDING, &mut fbo) };
     fbo
+}
+
+pub fn current_viewport() -> [i32; 4] {
+    type GlGetIntegerv = unsafe extern "C" fn(u32, *mut c_int);
+    const GL_VIEWPORT: u32 = 0x0BA2;
+    let name = cstring("glGetIntegerv");
+    let ptr = gl_get_proc_address(ptr::null_mut(), name.as_ptr());
+    if ptr.is_null() {
+        return [0; 4];
+    }
+    let get: GlGetIntegerv = unsafe { std::mem::transmute(ptr) };
+    let mut vp = [0 as c_int; 4];
+    unsafe { get(GL_VIEWPORT, vp.as_mut_ptr()) };
+    vp
+}
+
+/// Force the framebuffer alpha to opaque after mpv renders: the
+/// GLArea rides as an overlay child in the video window, and a
+/// zero-alpha frame composites as black there (2026-12-28).
+pub fn force_opaque() {
+    type GlColorMask = unsafe extern "C" fn(u8, u8, u8, u8);
+    type GlClearColor = unsafe extern "C" fn(f32, f32, f32, f32);
+    type GlClear = unsafe extern "C" fn(u32);
+    const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+    let resolve = |name: &str| gl_get_proc_address(ptr::null_mut(), cstring(name).as_ptr());
+    let (mask, color, clear) = (
+        resolve("glColorMask"),
+        resolve("glClearColor"),
+        resolve("glClear"),
+    );
+    if mask.is_null() || color.is_null() || clear.is_null() {
+        return;
+    }
+    unsafe {
+        let mask: GlColorMask = std::mem::transmute(mask);
+        let color: GlClearColor = std::mem::transmute(color);
+        let clear: GlClear = std::mem::transmute(clear);
+        mask(0, 0, 0, 1);
+        color(0.0, 0.0, 0.0, 1.0);
+        clear(GL_COLOR_BUFFER_BIT);
+        mask(1, 1, 1, 1);
+    }
+}
+
+pub fn center_pixel(w: i32, h: i32) -> [u8; 4] {
+    type GlReadPixels = unsafe extern "C" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
+    const GL_RGBA: u32 = 0x1908;
+    const GL_UNSIGNED_BYTE: u32 = 0x1401;
+    let ptr = gl_get_proc_address(ptr::null_mut(), cstring("glReadPixels").as_ptr());
+    if ptr.is_null() {
+        return [0; 4];
+    }
+    let read: GlReadPixels = unsafe { std::mem::transmute(ptr) };
+    let mut px = [0u8; 4];
+    unsafe {
+        read(
+            w / 2,
+            h / 2,
+            1,
+            1,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            px.as_mut_ptr() as *mut c_void,
+        )
+    };
+    px
 }
