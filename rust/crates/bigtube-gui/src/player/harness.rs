@@ -2,6 +2,7 @@
 
 #[cfg(debug_assertions)]
 use std::cell::RefCell;
+#[cfg(debug_assertions)]
 use std::rc::Rc;
 #[cfg(debug_assertions)]
 use std::time::Duration;
@@ -13,6 +14,7 @@ use gtk::glib;
 
 #[cfg(test)]
 use super::helpers::video_window_size_for_aspect;
+#[cfg(debug_assertions)]
 use super::Player;
 #[cfg(debug_assertions)]
 use super::{normalize_music_url, QueueItem};
@@ -68,8 +70,74 @@ fn surface_red_pixels() -> usize {
         .count()
 }
 
+/// Mean luminance of the idle miniature's corners on screen. The
+/// cover must be opaque theme background, never the black idle
+/// surface showing through a translucent card (2026-12-28: the
+/// class-only check passed in Xvfb light while dark stayed black).
+#[cfg(debug_assertions)]
+fn idle_thumb_metrics(player: &Player, dir: &str, file: &str) -> (f64, usize) {
+    let path = std::path::Path::new(dir).join(file);
+    if std::process::Command::new("scrot")
+        .arg("-o")
+        .arg(&path)
+        .status()
+        .map(|st| !st.success())
+        .unwrap_or(true)
+    {
+        return (0.0, 0);
+    }
+    let Some(root) = player.thumb_cover.root() else {
+        return (0.0, 0);
+    };
+    let Some(bounds) = player.thumb_cover.compute_bounds(&root) else {
+        return (0.0, 0);
+    };
+    let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file(&path) else {
+        return (0.0, 0);
+    };
+    let pixels = pixbuf.read_pixel_bytes();
+    let channels = pixbuf.n_channels().max(3) as usize;
+    let rowstride = pixbuf.rowstride().max(0) as usize;
+    let (x, y) = (bounds.x() as i32, bounds.y() as i32);
+    let (w, h) = (bounds.width() as i32, bounds.height() as i32);
+    // Inset past the rounded corners, clear of the centered icon.
+    let points = [
+        (x + 16, y + 12),
+        (x + w - 17, y + 12),
+        (x + 16, y + h - 13),
+        (x + w - 17, y + h - 13),
+    ];
+    let mut sum = 0.0;
+    for (px, py) in points {
+        if px < 0 || py < 0 || px >= pixbuf.width() || py >= pixbuf.height() {
+            return (0.0, 0);
+        }
+        let i = py as usize * rowstride + px as usize * channels;
+        sum += (pixels[i] as f64 + pixels[i + 1] as f64 + pixels[i + 2] as f64) / 3.0;
+    }
+    let mean = sum / points.len() as f64;
+    // Icon contrast: center pixels far from the cover background.
+    // A theme-colored icon on a same-color cover counts near zero.
+    let mut icon_pixels = 0usize;
+    for py in (y + h / 2 - 20)..(y + h / 2 + 20) {
+        for px in (x + w / 2 - 20)..(x + w / 2 + 20) {
+            let i = py as usize * rowstride + px as usize * channels;
+            let lum = (pixels[i] as f64 + pixels[i + 1] as f64 + pixels[i + 2] as f64) / 3.0;
+            let blue_lead = pixels[i + 2] as i32 - pixels[i] as i32;
+            if (lum - mean).abs() > 40.0 || blue_lead > 40 {
+                icon_pixels += 1;
+            }
+        }
+    }
+    eprintln!("idle-thumb {file} bounds={x},{y} {w}x{h} luminance={mean:.1} icon={icon_pixels}");
+    (mean, icon_pixels)
+}
+
 #[cfg(debug_assertions)]
 fn run_self_test(player: Rc<Player>, dir: String, http: String) {
+    // The black miniature was a dark-theme report; reproduce that
+    // opening, not the Xvfb light default.
+    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     #[derive(Clone)]
     struct Step {
         name: &'static str,
@@ -78,6 +146,10 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
     let steps = vec![
         Step {
             name: "idle-thumb-cover",
+            timeout_secs: 5,
+        },
+        Step {
+            name: "idle-thumb-light",
             timeout_secs: 5,
         },
         Step {
@@ -182,7 +254,11 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
         if *waited_ms == 0 {
             // Enter the step.
             match step.name {
+                "idle-thumb-light" => {
+                    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
+                }
                 "first-playback-web" => {
+                    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
                     tick_player.start_stream(&format!("{http}/local.mp4"), None);
                 }
                 "local-file-plays" => {
@@ -307,12 +383,22 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
             // Idle miniature: opaque theme cover over the GL surface,
             // never the black rectangle (2026-12-28).
             "idle-thumb-cover" => {
-                tick_player.thumb_cover.is_visible()
-                    && tick_player
-                        .thumb_cover
-                        .css_classes()
-                        .iter()
-                        .any(|c| c == "card")
+                // Dark window background is ~36; translucent card
+                // over the black surface measured near 10.
+                if *waited_ms < 1000 || !tick_player.thumb_cover.is_visible() {
+                    false
+                } else {
+                    let (bg, icon) = idle_thumb_metrics(&tick_player, &dir, "idle-thumb-dark.png");
+                    bg > 25.0 && bg < 120.0 && icon > 100
+                }
+            }
+            "idle-thumb-light" => {
+                if *waited_ms < 1000 || !tick_player.thumb_cover.is_visible() {
+                    false
+                } else {
+                    let (bg, icon) = idle_thumb_metrics(&tick_player, &dir, "idle-thumb-light.png");
+                    bg > 180.0 && icon > 100
+                }
             }
             "first-playback-web" => pos > 1.0 && dur > 5.0 && tick_player.file_loaded.get(),
             "local-file-plays" => {

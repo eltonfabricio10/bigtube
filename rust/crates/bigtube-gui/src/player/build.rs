@@ -241,9 +241,12 @@ pub fn build(
     // The thumb covers the always-realized surface until frames flow.
     // Opaque theme cover: the picture icon alone is transparent and
     // the idle GL surface behind it showed as a black rectangle at
-    // startup (2026-12-28).
+    // startup (2026-12-28). Not the `card` class: card_bg_color is
+    // translucent in dark themes, so the black surface bled through
+    // and the miniature still started black; `.thumb-cover` paints
+    // the opaque window background (see style.css).
     let thumb_cover = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    thumb_cover.add_css_class("card");
+    thumb_cover.add_css_class("thumb-cover");
     thumb_cover.set_halign(gtk::Align::Fill);
     thumb_cover.set_valign(gtk::Align::Fill);
     thumb.set_halign(gtk::Align::Center);

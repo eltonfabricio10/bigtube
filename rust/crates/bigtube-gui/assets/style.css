@@ -1112,3 +1112,34 @@ button image {
     border: 1px solid @window_bg_color;
     margin: 2px;
 }
+
+/* Idle miniature cover: opaque window background with a subtle tint.
+   The `card` class is translucent in dark themes and let the black
+   idle video surface show through at startup (2026-12-28). */
+.thumb-cover {
+    background-color: @window_bg_color;
+    background-image: linear-gradient(alpha(@window_fg_color, 0.07), alpha(@window_fg_color, 0.07));
+    color: @window_fg_color;
+    border-radius: 12px;
+}
+
+.accent-nordic .thumb-cover,
+.accent-gruvbox .thumb-cover,
+.accent-catppuccin .thumb-cover,
+.accent-dracula .thumb-cover,
+.accent-tokyo_night .thumb-cover,
+.accent-rose_pine .thumb-cover,
+.accent-solarized .thumb-cover,
+.accent-monokai .thumb-cover,
+.accent-cyberpunk .thumb-cover,
+.accent-bigtube .thumb-cover {
+    background-color: var(--window-bg-color);
+    color: var(--window-fg-color);
+}
+
+/* Idle picture icon: own accent color, never the theme foreground
+   (same-color-on-theme made it vanish, 2026-12-28). Blue reads on
+   both the dark and the light cover. */
+.thumb-cover image {
+    color: alpha(@window_fg_color, 0.55);
+}
