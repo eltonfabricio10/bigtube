@@ -1,17 +1,23 @@
 //! Automatic player harness (debug builds only).
 
+#[cfg(debug_assertions)]
 use std::cell::RefCell;
 use std::rc::Rc;
+#[cfg(debug_assertions)]
 use std::time::Duration;
 
+#[cfg(debug_assertions)]
 use adw::prelude::*;
+#[cfg(debug_assertions)]
 use gtk::glib;
 
 #[cfg(test)]
 use super::helpers::video_window_size;
 use super::Player;
+#[cfg(debug_assertions)]
 use super::{normalize_music_url, QueueItem};
 
+#[cfg(debug_assertions)]
 pub(super) fn maybe_run_self_test(player: &Rc<Player>) {
     let Ok(dir) = std::env::var("BIGTUBE_PLAYER_TEST_DIR") else {
         return;
@@ -392,3 +398,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(not(debug_assertions))]
+pub(super) fn maybe_run_self_test(_player: &Rc<Player>) {}
