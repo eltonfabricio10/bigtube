@@ -1452,7 +1452,12 @@ impl Player {
         self.preview_proxies.borrow_mut().clear();
         // Forget the old sources too, so their late errors are
         // recognized as stale instead of advancing the new queue.
-        self.sources.borrow_mut().clear();
+        // They must leave the pipeline as well: clearing only the
+        // list left dead decodebins linked to the queues and even
+        // local files stopped playing (reported 2026-12-27).
+        for source in self.sources.borrow_mut().drain(..) {
+            let _ = self.pipeline.remove(&source);
+        }
 
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
