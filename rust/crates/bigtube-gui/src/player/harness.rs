@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::glib;
 
 #[cfg(test)]
-use super::helpers::video_window_size;
+use super::helpers::video_window_size_for_aspect;
 use super::Player;
 #[cfg(debug_assertions)]
 use super::{normalize_music_url, QueueItem};
@@ -32,31 +32,40 @@ pub(super) fn maybe_run_self_test(player: &Rc<Player>) {
 /// Snapshot the GL surface and look for a non-black pixel: proves a
 /// real frame is on screen, not just that playback position advances.
 #[cfg(debug_assertions)]
-fn surface_has_color(_area: &gtk::GLArea) -> bool {
+fn surface_has_color() -> bool {
+    surface_red_pixels() > 20_000
+}
+
+#[cfg(debug_assertions)]
+fn surface_red_pixels() -> usize {
     // Widget snapshot cannot read back a GtkGLArea (miniature proved
     // red on screen while snapshot said black), so capture the X
     // screen and look for the red test frame.
-    let path = std::env::temp_dir().join("bigtube-harness-shot.png");
+    let dir = std::env::var("BIGTUBE_PLAYER_TEST_DIR").unwrap_or_else(|_| "/tmp".into());
+    let path = std::path::Path::new(&dir).join("harness-shot.png");
     if std::process::Command::new("scrot")
+        .arg("-o")
         .arg(&path)
         .status()
         .map(|st| !st.success())
         .unwrap_or(true)
     {
-        return false;
+        return 0;
     }
     let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file(&path) else {
-        return false;
+        return 0;
     };
     let pixels = pixbuf.read_pixel_bytes();
-    // A windowful of red, not just the 96x54 miniature.
+    let channels = pixbuf.n_channels().max(3) as usize;
+    let rowstride = pixbuf.rowstride().max(0) as usize;
+    let width = pixbuf.width().max(0) as usize;
+    // A windowful of red, not just the 96x54 miniature. Rowstride may
+    // pad each row, so walk rows instead of the flat buffer.
     pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
+        .chunks_exact(rowstride.max(1))
+        .flat_map(|row| row[..width * channels].chunks_exact(channels))
         .filter(|px| px[0] > 150 && px[1] < 80 && px[2] < 80)
         .count()
-        > 20_000
 }
 
 #[cfg(debug_assertions)]
@@ -67,6 +76,14 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
         timeout_secs: u64,
     }
     let steps = vec![
+        Step {
+            name: "idle-thumb-cover",
+            timeout_secs: 5,
+        },
+        Step {
+            name: "first-playback-web",
+            timeout_secs: 20,
+        },
         Step {
             name: "local-file-plays",
             timeout_secs: 15,
@@ -108,6 +125,10 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
             timeout_secs: 15,
         },
         Step {
+            name: "switch-no-reload",
+            timeout_secs: 10,
+        },
+        Step {
             name: "video-window-close-reopen",
             timeout_secs: 15,
         },
@@ -130,6 +151,10 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
         Step {
             name: "pip-window",
             timeout_secs: 15,
+        },
+        Step {
+            name: "controls-visible-on-open",
+            timeout_secs: 10,
         },
         Step {
             name: "fullscreen-toggle",
@@ -157,6 +182,9 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
         if *waited_ms == 0 {
             // Enter the step.
             match step.name {
+                "first-playback-web" => {
+                    tick_player.start_stream(&format!("{http}/local.mp4"), None);
+                }
                 "local-file-plays" => {
                     tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
                 }
@@ -227,16 +255,17 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
                     tick_player.present_video_window();
                     tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
                 }
-                "controls-autohide" => {
-                    tick_player.present_video_window();
-                    tick_player.show_controls();
-                }
-                "pip-window" => {
-                    tick_player.minimize_to_picture_in_picture();
-                }
-                "fullscreen-toggle" => {
-                    tick_player.restore_from_picture_in_picture();
-                    tick_player.video_window.fullscreen();
+                "switch-no-reload" => {
+                    // Position must keep advancing across the switch:
+                    // a reload would reset it near the mark or stall.
+                    *mark = pos;
+                    tick_player.video_window.set_visible(false);
+                    tick_player.video_window_open.set(false);
+                    tick_player.update_inline();
+                    let p = tick_player.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                        p.present_video_window();
+                    });
                 }
                 "video-window-close-reopen" => {
                     tick_player.video_window.set_visible(false);
@@ -245,15 +274,51 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
                         p.present_video_window();
                     });
                 }
+                "controls-autohide" => {
+                    tick_player.present_video_window();
+                    tick_player.show_controls();
+                }
+                "pip-window" => {
+                    tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
+                    let p = tick_player.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(800), move || {
+                        p.minimize_to_picture_in_picture();
+                    });
+                }
+                "controls-visible-on-open" => {
+                    tick_player.restore_from_picture_in_picture();
+                    tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
+                    tick_player.present_video_window();
+                    tick_player.show_controls();
+                }
+                "fullscreen-toggle" => {
+                    tick_player.present_video_window();
+                    let p = tick_player.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(600), move || {
+                        p.video_window.fullscreen();
+                    });
+                }
                 _ => {}
             }
         }
         *waited_ms += 200;
         let title = tick_player.title_lbl.text().to_string();
         let passed = match step.name {
+            // Idle miniature: opaque theme cover over the GL surface,
+            // never the black rectangle (2026-12-28).
+            "idle-thumb-cover" => {
+                tick_player.thumb_cover.is_visible()
+                    && tick_player
+                        .thumb_cover
+                        .css_classes()
+                        .iter()
+                        .any(|c| c == "card")
+            }
+            "first-playback-web" => pos > 1.0 && dur > 5.0 && tick_player.file_loaded.get(),
             "local-file-plays" => {
                 if pos > 1.0 {
                     let _ = std::process::Command::new("scrot")
+                        .arg("-o")
                         .arg(format!("{dir}/miniature.png"))
                         .status();
                 }
@@ -282,29 +347,25 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
             // Window opens with the GL surface in the overlay and a
             // non-black frame (the 2026-12-28 black-window report).
             "video-window-frame" => {
-                let in_overlay = tick_player.gl_area.parent().is_some_and(|parent| {
-                    parent == tick_player.video_overlay.clone().upcast::<gtk::Widget>()
-                });
-                let color = surface_has_color(&tick_player.gl_area);
+                let color = surface_has_color();
                 if *waited_ms == 2000 {
                     let _ = std::process::Command::new("scrot")
+                        .arg("-o")
                         .arg(format!("{dir}/video-window.png"))
                         .status();
                 }
-                tracing::info!(
-                    "video window: open={} in_overlay={} color={} size={}x{}",
-                    tick_player.video_window_open.get(),
-                    in_overlay,
-                    color,
-                    tick_player.gl_area.width(),
-                    tick_player.gl_area.height()
-                );
-                tick_player.video_window_open.get() && in_overlay && color
+                tick_player.video_window_open.get() && color && pos > 0.5
+            }
+            "switch-no-reload" => {
+                // Frame back within ~1.5s of reopening and position
+                // never went backwards: no reload happened.
+                *waited_ms > 600
+                    && tick_player.video_window_open.get()
+                    && pos >= *mark
+                    && surface_has_color()
             }
             "video-window-close-reopen" => {
-                *waited_ms > 1200
-                    && tick_player.video_window_open.get()
-                    && surface_has_color(&tick_player.gl_area)
+                *waited_ms > 1200 && tick_player.video_window_open.get() && surface_has_color()
             }
             // Audio output configured even with no speaker here: ao
             // chosen by mpv, volume restored, not muted, audio track on.
@@ -343,9 +404,30 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
                 }
             }
             "pip-window" => {
-                tick_player.pip_active.get() && tick_player.pip_window.is_visible() && pos > 0.5
+                tracing::info!(
+                    "pip state: active={} visible={} video={} pos={pos:.1}",
+                    tick_player.pip_active.get(),
+                    tick_player.pip_window.is_visible(),
+                    tick_player.video_available.get()
+                );
+                // Frame in PiP, controls present, position advancing
+                // (no reload on the way in). Always-on-top is a
+                // compositor property Xvfb cannot prove.
+                tick_player.pip_active.get()
+                    && tick_player.pip_window.is_visible()
+                    && pos > 0.5
+                    && surface_red_pixels() > 2_000
             }
-            "fullscreen-toggle" => tick_player.video_window.is_fullscreen(),
+            "controls-visible-on-open" => {
+                tick_player.ov_reveal.reveals_child()
+                    && tick_player.video_toolbar.reveals_top_bars()
+            }
+            // Xvfb has no window manager to grant fullscreen; what
+            // must hold is the window up with a live frame after the
+            // request. Real fullscreen is the live check.
+            "fullscreen-toggle" => {
+                tick_player.video_window.is_visible() && surface_red_pixels() > 2_000
+            }
             "music-url-normalized" => {
                 normalize_music_url("https://music.youtube.com/watch?v=abc123&list=RDx")
                     == "https://www.youtube.com/watch?v=abc123"
@@ -374,16 +456,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn video_window_uses_three_quarters_for_normal_parent_sizes() {
-        assert_eq!(video_window_size(1200, 800), (900, 600));
-    }
-
-    #[test]
-    fn video_window_stays_within_small_parent_bounds() {
-        let (width, height) = video_window_size(400, 280);
-        assert!(width <= 400);
-        assert!(height <= 280);
-        assert!(width > 0 && height > 0);
+    fn video_window_matches_aspect_no_letterbox() {
+        let (w, h) = video_window_size_for_aspect(1200, 800, 16.0 / 9.0);
+        assert!((f64::from(w) / f64::from(h) - 16.0 / 9.0).abs() < 0.02);
+        let (w, h) = video_window_size_for_aspect(1200, 800, 4.0 / 3.0);
+        assert!((f64::from(w) / f64::from(h) - 4.0 / 3.0).abs() < 0.02);
     }
 
     #[test]

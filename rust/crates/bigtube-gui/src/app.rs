@@ -183,6 +183,9 @@ struct AppState {
     busy_count: Cell<i32>,
     // Show the "enable cookies" guidance dialog only once per session.
     bot_block_hinted: Cell<bool>,
+    // One diagnostic dialog at a time: repeated stream errors used
+    // to stack modal dialogs that would not close (2026-12-28).
+    error_dialog_open: Cell<bool>,
     // Generation counter for searches: each run_search bumps it, and a search's
     // continuation drops its results if another search started meanwhile — a
     // slow response must not append to (or toast over) a newer search's page.
@@ -241,6 +244,9 @@ impl AppState {
     }
 
     pub(crate) fn notify_diagnostic_error(self: &Rc<Self>, title: &str, detail: &str) {
+        if self.error_dialog_open.get() {
+            return;
+        }
         let detail = bigtube_core::diagnostics::sanitize_error_detail(detail);
         if detail.is_empty() {
             self.toast(title);
@@ -255,6 +261,12 @@ impl AppState {
         dialog.set_default_response(Some("close"));
         dialog.set_close_response("close");
         apply_theme_classes(&dialog);
+        self.error_dialog_open.set(true);
+        let state = self.clone();
+        dialog.connect_response(None, move |dlg, _| {
+            state.error_dialog_open.set(false);
+            dlg.close();
+        });
         dialog.present();
     }
 
@@ -394,6 +406,7 @@ pub fn build_window(app: &adw::Application) {
         busy_overlay: gtk::Box::new(gtk::Orientation::Vertical, 14),
         busy_count: Cell::new(0),
         bot_block_hinted: Cell::new(false),
+        error_dialog_open: Cell::new(false),
         search_gen: Cell::new(0),
         ui_tx,
         paste_and_search: RefCell::new(None),

@@ -17,12 +17,13 @@ use serde_json::json;
 #[cfg(debug_assertions)]
 use super::harness::maybe_run_self_test;
 use super::helpers::{
-    add_controls_motion_controller, add_pip_drag_controller, mpv_frame_ready, persist_setting,
-    pip_resize_cursor, pip_resize_edge, volume_control, volume_icon, PIP_MIN_HEIGHT, PIP_MIN_WIDTH,
+    add_controls_motion_controller, add_pip_drag_controller, persist_setting, pip_resize_cursor,
+    pip_resize_edge, volume_control, volume_icon, PIP_MIN_HEIGHT, PIP_MIN_WIDTH,
 };
+use super::surface::VideoSurface;
 use super::{Player, RepeatMode};
 use crate::i18n::tr;
-use crate::mpv::{self, Mpv, RenderContext};
+use crate::mpv::Mpv;
 use crate::objects::NowPlaying;
 
 pub fn build(
@@ -41,84 +42,19 @@ pub fn build(
             return None;
         }
     };
-    let render: Rc<RefCell<Option<RenderContext>>> = Rc::new(RefCell::new(None));
-
-    // The one GL surface mpv renders into. It starts in the video window
-    // overlay and moves into the bottom-bar miniature when that window is
-    // closed (see `update_inline`); reparenting unrealizes it, so the
-    // render context is created on realize and freed on unrealize.
+    // Fixed surface: mpv renders into a texture both pictures share
+    // (see surface.rs). The GLArea never moves; it only owns the GL
+    // context, covered in the miniature.
     let gl_area = gtk::GLArea::new();
     gl_area.set_hexpand(true);
     gl_area.set_vexpand(true);
-    // Same surface setup as big-multimedia's GLArea fallback.
     gl_area.set_auto_render(false);
     gl_area.set_has_depth_buffer(false);
     gl_area.set_has_stencil_buffer(false);
-    {
-        let mpv = mpv.clone();
-        let render = render.clone();
-        gl_area.connect_realize(move |area| {
-            area.make_current();
-            if let Some(error) = area.error() {
-                tracing::warn!("playback video surface failed: {error}");
-                return;
-            }
-            match mpv.create_render_context() {
-                Ok(ctx) => {
-                    // mpv calls this from its own thread when a new frame
-                    // is ready; only poke the main loop from there. The
-                    // area clone is leaked on purpose: the callback must
-                    // never dangle, and one widget reference for the
-                    // process lifetime is the bounded cost.
-                    let area_ref: &'static gtk::GLArea = Box::leak(Box::new(area.clone()));
-                    ctx.set_update_callback(
-                        mpv_frame_ready,
-                        area_ref as *const gtk::GLArea as *mut std::ffi::c_void,
-                    );
-                    render.replace(Some(ctx));
-                    // Leaving our context current collides with GSK's
-                    // own GL renderer (big-multimedia measured frozen
-                    // UI + no video, audio playing).
-                    gtk::gdk::GLContext::clear_current();
-                    area.queue_render();
-                }
-                Err(error) => tracing::warn!("mpv render context failed: {error}"),
-            }
-        });
-    }
-    {
-        let render = render.clone();
-        gl_area.connect_unrealize(move |area| {
-            area.make_current();
-            render.replace(None);
-        });
-    }
-    {
-        let render = render.clone();
-        gl_area.connect_render(move |area, _context| {
-            if let Some(ctx) = render.borrow().as_ref() {
-                ctx.update();
-                let scale = area.scale_factor();
-                ctx.render(
-                    mpv::current_framebuffer(),
-                    area.width() * scale,
-                    area.height() * scale,
-                );
-                mpv::force_opaque();
-            }
-            glib::Propagation::Stop
-        });
-    }
-    {
-        let area = gl_area.clone();
-        gl_area.connect_resize(move |_, _, _| area.queue_render());
-    }
-    {
-        let area = gl_area.clone();
-        gl_area.connect_map(move |_| area.queue_render());
-    }
+    let surface = VideoSurface::new(gl_area.clone());
+    surface.attach(&mpv);
 
-    // Video surface in a detachable window (the GLArea above).
+    // Video surface in a detachable window (shared texture picture).
 
     // Plain header bar (just the title + standard window controls). Fullscreen is
     // toggled from the overlay control bar over the video, not the header.
@@ -201,8 +137,7 @@ pub fn build(
     ov_reveal.set_halign(gtk::Align::Fill);
     ov_reveal.set_hexpand(true);
     ov_reveal.set_child(Some(&ov_box));
-    // Start hidden; the controls appear on the first pointer motion.
-    ov_reveal.set_reveal_child(false);
+    ov_reveal.set_reveal_child(true);
 
     // big-multimedia arrangement: black bg box is the overlay's main
     // child, the GLArea rides as an overlay child.
@@ -212,6 +147,7 @@ pub fn build(
     video_bg.add_css_class("background");
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&video_bg));
+    overlay.add_overlay(&surface.window_widget());
     overlay.add_overlay(&ov_reveal);
     // Thin rule under the video (windowed/maximized); dropped in fullscreen.
     overlay.add_css_class("video-frame");
@@ -302,9 +238,22 @@ pub fn build(
     // shows, unrealizing it and freeing mpv's render context; the next
     // load then raced the recreate and errored (harness 2026-12-28).
     // The thumb covers the always-realized surface until frames flow.
+    // Opaque theme cover: the picture icon alone is transparent and
+    // the idle GL surface behind it showed as a black rectangle at
+    // startup (2026-12-28).
+    let thumb_cover = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    thumb_cover.add_css_class("card");
+    thumb_cover.set_halign(gtk::Align::Fill);
+    thumb_cover.set_valign(gtk::Align::Fill);
+    thumb.set_halign(gtk::Align::Center);
+    thumb.set_valign(gtk::Align::Center);
+    thumb.set_hexpand(true);
+    thumb.set_vexpand(true);
+    thumb_cover.append(&thumb);
     let thumb_stack = gtk::Overlay::new();
     thumb_stack.set_child(Some(&video_clamp));
-    thumb_stack.add_overlay(&thumb);
+    thumb_stack.add_overlay(surface.mini_picture());
+    thumb_stack.add_overlay(&thumb_cover);
     thumb_stack.add_css_class("rounded");
     thumb_stack.set_halign(gtk::Align::Center);
     thumb_stack.set_valign(gtk::Align::Center);
@@ -316,6 +265,8 @@ pub fn build(
     thumb_stack.set_overflow(gtk::Overflow::Hidden);
     thumb_stack.set_tooltip_text(Some(&tr("Toggle Video Window")));
     thumb_stack.set_cursor_from_name(Some("pointer"));
+    thumb_cover.set_cursor_from_name(Some("pointer"));
+    gl_area.set_cursor_from_name(Some("pointer"));
     let thumb_click = gtk::GestureClick::new();
     thumb_stack.add_controller(thumb_click.clone());
 
@@ -454,9 +405,9 @@ pub fn build(
 
     let player = Rc::new(Player {
         mpv: mpv.clone(),
-        gl_area: gl_area.clone(),
-        thumb_clamp: video_clamp.clone(),
+        surface: surface.clone(),
         thumb: thumb.clone(),
+        thumb_cover: thumb_cover.clone(),
         title_lbl,
         artist_lbl,
         btn_play: btn_play.clone(),
@@ -513,10 +464,8 @@ pub fn build(
         error_streak: Cell::new(0),
         stream_active: Cell::new(false),
         video_window_open: Cell::new(false),
-        current_load: RefCell::new(None),
-        reload_pending: Cell::new(false),
-        reload_pos: Cell::new(0.0),
-        reload_after: Cell::new(None),
+        load_gen: Cell::new(0),
+        file_loaded: Cell::new(false),
         now_playing: NowPlaying::new(),
         repeat_mode: Cell::new(RepeatMode::Off),
         on_stream_error,
@@ -784,9 +733,8 @@ pub fn build(
         video_window.connect_show(move |_| {
             p.video_window_open.set(true);
             p.update_inline();
-            // The control bar starts hidden each time the window opens; it shows
-            // again on the first pointer motion.
-            reveal.set_reveal_child(false);
+            // Controls start visible; autohide after idle.
+            reveal.set_reveal_child(true);
             // PiP keeps the fullscreen action hidden.
             p.ov_fs.set_visible(!p.pip_active.get());
         });

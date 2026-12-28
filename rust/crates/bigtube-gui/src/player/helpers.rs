@@ -5,28 +5,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
 
 use super::Player;
 use crate::i18n::tr;
 
 pub(super) const PIP_MIN_WIDTH: i32 = 256;
 pub(super) const PIP_MIN_HEIGHT: i32 = 144;
-pub(super) const VIDEO_MIN_WIDTH: i32 = 480;
-pub(super) const VIDEO_MIN_HEIGHT: i32 = 270;
-
-pub(super) fn video_window_size(parent_width: i32, parent_height: i32) -> (i32, i32) {
-    let parent_width = parent_width.max(1);
-    let parent_height = parent_height.max(1);
-    let max_width = (parent_width - 32).max(1);
-    let max_height = (parent_height - 32).max(1);
-    let min_width = VIDEO_MIN_WIDTH.min(max_width);
-    let min_height = VIDEO_MIN_HEIGHT.min(max_height);
-    let width = (parent_width * 3 / 4).clamp(min_width, max_width);
-    let height = (parent_height * 3 / 4).clamp(min_height, max_height);
-    (width, height)
-}
-
 pub(super) fn pip_resize_edge(
     x: f64,
     y: f64,
@@ -228,18 +212,26 @@ pub(super) fn fmt_time(secs: f64) -> String {
     }
 }
 
-/// mpv render update callback: runs on an mpv thread, so it only
-/// schedules a redraw on the main loop. `ctx` is the leaked GLArea
-/// reference installed in `build`.
-pub(super) extern "C" fn mpv_frame_ready(ctx: *mut std::ffi::c_void) {
-    if ctx.is_null() {
-        return;
+/// Window size matching the video aspect: width from the parent,
+/// height derived, so no black letterbox bars top/bottom when the
+/// window opens (2026-12-28). Falls back to 16:9.
+pub(super) fn video_window_size_for_aspect(
+    parent_width: i32,
+    parent_height: i32,
+    aspect: f64,
+) -> (i32, i32) {
+    let aspect = if aspect > 0.2 && aspect < 5.0 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
+    let max_w = (parent_width - 32).max(320);
+    let max_h = (parent_height - 32).max(180);
+    let mut width = (parent_width * 3 / 4).clamp(320.min(max_w), max_w);
+    let mut height = (f64::from(width) / aspect).round() as i32;
+    if height > max_h {
+        height = max_h;
+        width = (f64::from(height) * aspect).round() as i32;
     }
-    // Carry the leaked reference as an address: the idle closure must be
-    // Send, a raw pointer is not, and the widget itself is main-thread.
-    let addr = ctx as usize;
-    glib::idle_add_once(move || {
-        let area = unsafe { &*(addr as *const gtk::GLArea) };
-        area.queue_render();
-    });
+    (width.max(320), height.max(180))
 }

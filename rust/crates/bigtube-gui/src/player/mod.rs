@@ -38,12 +38,13 @@ use crate::objects::NowPlaying;
 mod build;
 mod harness;
 mod helpers;
+mod surface;
 
 pub use build::build;
 
 use helpers::{
-    fmt_time, is_video_ext, normalize_music_url, persist_setting, to_uri, video_window_size,
-    PIP_MIN_HEIGHT, PIP_MIN_WIDTH,
+    fmt_time, is_video_ext, normalize_music_url, persist_setting, to_uri,
+    video_window_size_for_aspect, PIP_MIN_HEIGHT, PIP_MIN_WIDTH,
 };
 
 #[derive(Clone, Default)]
@@ -86,11 +87,11 @@ impl RepeatMode {
 
 pub struct Player {
     pub(super) mpv: Rc<Mpv>,
-    // The single GL surface mpv renders into; reparented between the
-    // bottom-bar miniature and the video window overlay.
-    pub(super) gl_area: gtk::GLArea,
-    pub(super) thumb_clamp: gtk::ScrolledWindow,
+    // Fixed texture surface shared by miniature and video window;
+    // nothing reparents, nothing reloads (see surface.rs).
+    pub(super) surface: Rc<surface::VideoSurface>,
     pub(super) thumb: gtk::Image,
+    pub(super) thumb_cover: gtk::Box,
     pub(super) title_lbl: gtk::Label,
     pub(super) artist_lbl: gtk::Label,
     pub(super) btn_play: gtk::Button,
@@ -181,14 +182,10 @@ pub struct Player {
     // signal is not reliable on Wayland and the window opened black
     // with the surface still in the miniature (reported 2026-12-28).
     pub(super) video_window_open: Cell<bool>,
-    // Current load, for reloading after the GL surface moves between
-    // miniature and video window: reparenting frees mpv's render
-    // context and kills the stream, so the item is reloaded at the
-    // same position once the surface realizes again (2026-12-28).
-    pub(super) current_load: RefCell<Option<(String, Option<String>)>>,
-    pub(super) reload_pending: Cell<bool>,
-    pub(super) reload_pos: Cell<f64>,
-    pub(super) reload_after: Cell<Option<std::time::Instant>>,
+    // Watchdog for a first load that never lands (cold ytdl hook):
+    // reload once if no FileLoaded arrives in time.
+    pub(super) load_gen: Cell<u64>,
+    pub(super) file_loaded: Cell<bool>,
     // Observable "current track" handle that result rows watch to highlight the
     // row being played.
     pub(super) now_playing: NowPlaying,
@@ -202,8 +199,19 @@ pub struct Player {
 /// (downloads/conversion still work) — every caller already treats the
 /// player as optional, so we just disable playback and skip the bar.
 impl Player {
-    pub(super) fn present_video_window(&self) {
-        let size = video_window_size(self.parent_window.width(), self.parent_window.height());
+    pub(super) fn present_video_window(self: &Rc<Self>) {
+        let aspect = match (
+            self.mpv.get_double("video-params/w"),
+            self.mpv.get_double("video-params/h"),
+        ) {
+            (Some(w), Some(h)) if h > 0.0 => w / h,
+            _ => 16.0 / 9.0,
+        };
+        let size = video_window_size_for_aspect(
+            self.parent_window.width(),
+            self.parent_window.height(),
+            aspect,
+        );
         self.video_window.set_default_size(size.0, size.1);
         // Move the GL surface into the overlay BEFORE presenting: relying
         // on the show signal + is_visible() left it in the miniature on
@@ -211,8 +219,11 @@ impl Player {
         self.video_window_open.set(true);
         self.update_inline();
         self.video_window.present();
-        self.gl_area.queue_resize();
-        self.gl_area.queue_render();
+        // Controls visible on open; autohide only after idle motion
+        // stops, never hidden before first shown (2026-12-28).
+        self.show_controls();
+        self.surface.want_size(size.0, size.1);
+        self.surface.request_frame();
     }
 
     pub(crate) fn set_pip_size_preference(&self, size: (i32, i32)) {
@@ -253,7 +264,6 @@ impl Player {
         // Restore the default pointer on the overlay that's directly under it.
         self.video_overlay.set_cursor(None);
         self.video_window.set_cursor(None);
-        self.gl_area.set_cursor(None);
         let gen = self.autohide_gen.get().wrapping_add(1);
         self.autohide_gen.set(gen);
         let this = self.clone();
@@ -278,7 +288,6 @@ impl Player {
             let blank = gtk::gdk::Cursor::from_name("none", None);
             this.video_overlay.set_cursor(blank.as_ref());
             this.video_window.set_cursor(blank.as_ref());
-            this.gl_area.set_cursor(blank.as_ref());
             let that = this.clone();
             glib::timeout_add_local(Duration::from_millis(350), move || {
                 that.suppress_motion.set(false);
@@ -408,12 +417,12 @@ impl Player {
     /// Load a local path or web URL into mpv and play. Web URLs are
     /// resolved by mpv's ytdl hook; `audio_url` adds a separate audio
     /// stream in the same load.
-    fn start_stream(&self, url: &str, audio_url: Option<&str>) {
+    fn start_stream(self: &Rc<Self>, url: &str, audio_url: Option<&str>) {
         self.paused_by_user.set(false);
         self.pending_seek.set(None);
         // vo=libmpv drops the file if no render context exists yet; the
         // miniature starts on the thumbnail, so realize explicitly.
-        self.gl_area.realize();
+        self.surface.realize();
         let video_uri = to_uri(&normalize_music_url(url));
         let audio_uri = audio_url.map(to_uri);
         self.mpv.set_flag("pause", false);
@@ -423,51 +432,47 @@ impl Player {
             self.set_loading(false);
             return;
         }
-        self.current_load
-            .replace(Some((url.to_string(), audio_url.map(str::to_string))));
         self.stream_active.set(true);
+        self.file_loaded.set(false);
         self.set_play_icon("bigtube-media-playback-pause-symbolic");
-        self.gl_area.queue_render();
+        self.surface.request_frame();
+        // First playback of a session can stall in a cold ytdl hook
+        // (first video frozen, second fine, 2026-12-28): if nothing
+        // loaded in 25s, reload the same item once.
+        let gen = self.load_gen.get().wrapping_add(1);
+        self.load_gen.set(gen);
+        let player = self.clone();
+        let url_owned = url.to_string();
+        let audio_owned = audio_url.map(str::to_string);
+        glib::timeout_add_local_once(Duration::from_secs(25), move || {
+            if player.load_gen.get() == gen
+                && player.stream_active.get()
+                && !player.file_loaded.get()
+            {
+                tracing::warn!("mpv load stalled 25s, reloading once");
+                player.start_stream(&url_owned, audio_owned.as_deref());
+            }
+        });
     }
 
     /// React to mpv events. End-of-file advances the queue; an error
     /// skips to the next track. `stop` end-files are our own switches
     /// and never advance anything.
     fn drain_mpv_events(self: &Rc<Self>) {
-        if self.reload_pending.get()
-            && self.gl_area.is_realized()
-            && self
-                .reload_after
-                .get()
-                .is_some_and(|t| std::time::Instant::now() >= t)
-        {
-            self.reload_pending.set(false);
-            if let Some((url, audio)) = self.current_load.borrow().clone() {
-                let pos = self.reload_pos.get();
-                self.mpv.set_property("start", &format!("{pos:.3}"));
-                let rc = self.mpv.load(
-                    &to_uri(&normalize_music_url(&url)),
-                    audio.as_deref().map(to_uri).as_deref(),
-                );
-                self.mpv.set_property("start", "none");
-                if rc >= 0 {
-                    self.stream_active.set(true);
-                }
-            }
-        }
         for event in self.mpv.drain_events() {
             match event {
                 MpvEvent::FileLoaded => {
+                    self.file_loaded.set(true);
                     self.set_loading(false);
                     if self.video_available.get() {
                         self.showing_frames.set(true);
                         self.update_inline();
                     }
-                    self.gl_area.queue_render();
+                    self.surface.request_frame();
                 }
                 MpvEvent::PlaybackRestart => {
                     self.set_loading(false);
-                    self.gl_area.queue_render();
+                    self.surface.request_frame();
                 }
                 MpvEvent::EndFile { reason, error } => match reason {
                     mpv::END_FILE_EOF => {
@@ -479,9 +484,8 @@ impl Player {
                         }
                     }
                     mpv::END_FILE_ERROR => {
-                        if self.reload_pending.get() {
-                            // Our own reparent freed the render context;
-                            // the reload above restarts the same item.
+                        if error == 0 {
+                            // "success" is not an error.
                             continue;
                         }
                         if !self.stream_active.replace(false) {
@@ -778,46 +782,22 @@ impl Player {
             && self.showing_frames.get()
             && !self.pip_active.get()
             && !self.video_window_open.get();
-        self.thumb.set_visible(!show_video);
-        // The one GL surface lives wherever it is visible: miniature in
-        // the bar, or the video window overlay (also under PiP, which
-        // moves the whole window content).
-        // The clamp is a ScrolledWindow, so the surface's parent is its
-        // internal viewport, never the clamp itself: checking equality
-        // with the clamp meant the surface NEVER moved to the overlay
-        // and the video window opened black (reproduced in the harness
-        // 2026-12-28, in_overlay=false at miniature size). Anything not
-        // in the overlay counts as miniature.
-        let in_miniature = !self
-            .gl_area
-            .parent()
-            .is_some_and(|parent| parent == self.video_overlay.clone().upcast::<gtk::Widget>());
-        // The surface belongs in the overlay only while the video
-        // window (or PiP) is up; otherwise it stays in the miniature,
-        // realized, even while the thumbnail covers it.
-        let want_overlay = self.pip_active.get() || self.video_window_open.get();
-        let moved = if want_overlay && in_miniature {
-            self.thumb_clamp.set_child(None::<&gtk::Widget>);
-            self.video_overlay.add_overlay(&self.gl_area);
-            true
-        } else if !want_overlay && !in_miniature {
-            self.video_overlay.remove_overlay(&self.gl_area);
-            self.thumb_clamp.set_child(Some(&self.gl_area));
-            true
+        self.thumb_cover.set_visible(!show_video);
+        // Nothing moves between miniature and window: both pictures
+        // share the one texture surface.rs renders. Switching only
+        // changes the render size and asks for the next frame, so
+        // there is no reload and no delay.
+        if self.pip_active.get() || self.video_window_open.get() {
+            let (w, h) = if self.pip_active.get() {
+                self.pip_size.get()
+            } else {
+                (self.video_window.width(), self.video_window.height())
+            };
+            self.surface.want_size(w.max(320), h.max(180));
         } else {
-            false
-        };
-        if moved {
-            self.gl_area.queue_resize();
+            self.surface.want_size(640, 360);
         }
-        if moved && self.stream_active.get() {
-            self.reload_pos
-                .set(self.mpv.get_double("time-pos").unwrap_or(0.0));
-            self.reload_pending.set(true);
-            self.reload_after
-                .set(Some(std::time::Instant::now() + Duration::from_millis(400)));
-        }
-        self.gl_area.queue_render();
+        self.surface.request_frame();
     }
 
     /// Enable/disable all transport controls (idle = nothing playing).

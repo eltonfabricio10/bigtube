@@ -373,10 +373,14 @@ impl Mpv {
                 EVENT_IDLE => events.push(Event::Idle),
                 EVENT_SHUTDOWN => events.push(Event::Shutdown),
                 EVENT_END_FILE => {
-                    let reason = if data.is_null() {
-                        END_FILE_ERROR
+                    // The real error lives in the end-file struct;
+                    // mpv_event.error is 0 ("success") here, which the
+                    // player then showed as an error dialog (2026-12-28).
+                    let (reason, error) = if data.is_null() {
+                        (END_FILE_ERROR, error)
                     } else {
-                        unsafe { (*(data as *const MpvEventEndFile)).reason }
+                        let end = unsafe { &*(data as *const MpvEventEndFile) };
+                        (end.reason, end.error)
                     };
                     events.push(Event::EndFile { reason, error });
                 }
@@ -517,6 +521,22 @@ extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mu
     match resolver {
         Some(get) => unsafe { get(name) },
         None => ptr::null_mut(),
+    }
+}
+
+/// GL entry point by name, through the same epoxy path mpv uses.
+pub fn gl_proc(name: &str) -> *mut c_void {
+    gl_get_proc_address(ptr::null_mut(), cstring(name).as_ptr())
+}
+
+/// Symbol from any already-loaded library (RTLD_DEFAULT), for GTK
+/// entry points newer than the crate bindings we compile against.
+pub fn symbol(name: &str) -> Option<*mut c_void> {
+    let ptr = unsafe { dlsym(ptr::null_mut(), cstring(name).as_ptr()) };
+    if ptr.is_null() {
+        None
+    } else {
+        Some(ptr)
     }
 }
 
