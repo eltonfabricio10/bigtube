@@ -545,7 +545,7 @@ pub fn build(
     thumb_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     thumb_stack.add_named(&thumb, Some("thumb"));
     thumb_stack.add_named(&video_clamp, Some("video"));
-    thumb_stack.set_visible_child_name("video");
+    thumb_stack.set_visible_child_name("thumb");
     thumb_stack.add_css_class("rounded");
     thumb_stack.set_halign(gtk::Align::Center);
     thumb_stack.set_valign(gtk::Align::Center);
