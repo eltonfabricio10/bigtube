@@ -10,7 +10,7 @@
 
 > **Le téléchargeur multimédia ultime pour Linux**
 
-**BigTube** est une application de bureau moderne, rapide et élégante, développée en **Rust** avec **GTK4**, **Libadwaita** et **GStreamer**. Conçu pour celles et ceux qui n'acceptent rien de moins que la perfection lorsqu'ils téléchargent du contenu depuis Internet, BigTube transforme la complexité de `yt-dlp` en un outil intuitif et puissant — un binaire natif et rapide.
+**BigTube** est une application de bureau moderne, rapide et élégante, développée en **Rust** avec **GTK4**, **Libadwaita** et **libmpv**. Conçu pour celles et ceux qui n'acceptent rien de moins que la perfection lorsqu'ils téléchargent du contenu depuis Internet, BigTube transforme la complexité de `yt-dlp` en un outil intuitif et puissant — un binaire natif et rapide.
 
 ---
 
@@ -68,7 +68,7 @@
 - Écritures sûres : les conversions vont dans un fichier temporaire caché qui ne prend le nom final qu'à la fin — un plantage ou une annulation ne laisse jamais un « résultat » à moitié écrit, et convertir un fichier vers son propre format demande **Remplacer / Conserver les deux** (l'original n'est remplacé qu'après une conversion réussie)
 
 ### 📺 Lecteur intégré
-- Moteur de lecture **GStreamer** (natif, intégré à GTK4)
+- Moteur de lecture **libmpv** (cœur de mpv, intégré à GTK4)
 - Aperçu vidéo léger en 360p avant le téléchargement — obtenez la pleine qualité via **Télécharger**
 - Navigation dans la playlist (Précédent / Lecture-Pause / **Arrêt** / Suivant), barre de progression (seek) et un curseur de volume qui règle le propre flux de l'application dans le mélangeur du système (PulseAudio/PipeWire) — le **niveau de volume est mémorisé** entre les sessions
 - Le bouton haut-parleur ouvre un popover contenant le **muet** à côté du curseur (une seule icône dans la barre, pas de haut-parleurs en double), et son glyphe suit le niveau actuel
@@ -108,7 +108,7 @@
 |------------|------|
 | **Rust 2021** | Cœur de l'application (binaire natif) |
 | **GTK4 + Libadwaita** | Interface native GNOME |
-| **GStreamer** | Moteur de lecture |
+| **libmpv** | Moteur de lecture |
 | **yt-dlp** | Moteur de téléchargement |
 | **FFmpeg** | Conversion multimédia |
 | **Cargo** | Compilation et gestion des dépendances |
@@ -147,7 +147,7 @@ Téléchargez `BigTube-*-x86_64.AppImage` depuis la [dernière version](https://
 chmod +x BigTube-*-x86_64.AppImage
 ./BigTube-*-x86_64.AppImage
 ```
-> Embarque GTK4/libadwaita et les plugins GStreamer (y compris le sink gtk4 du lecteur), donc il fonctionne sur tout système x86_64 quelle que soit la version de GTK de la distribution. `ffmpeg` et `yt-dlp` sont utilisés à l'exécution s'ils sont présents ; l'application télécharge `yt-dlp` dans son propre dossier de données au premier lancement.
+> Embarque GTK4/libadwaita et les moteur de lecture libmpv, donc il fonctionne sur tout système x86_64 quelle que soit la version de GTK de la distribution. `ffmpeg` et `yt-dlp` sont utilisés à l'exécution s'ils sont présents ; l'application télécharge `yt-dlp` dans son propre dossier de données au premier lancement.
 >
 > **Remarque :** l'AppImage nécessite **glibc ≥ 2.41** (Debian 13+, Ubuntu 25.10+, Fedora 42+, ou une distribution rolling comme Arch/openSUSE Tumbleweed). Sur les systèmes plus anciens, utilisez les paquets `.deb`/`.rpm`/AUR.
 
@@ -396,37 +396,30 @@ Exécution (requises pour lancer le binaire) :
 
 ```bash
 # Arch Linux
-sudo pacman -S gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good \
-               gst-plugins-bad gst-plugin-gtk4 gst-plugin-va yt-dlp
+sudo pacman -S gtk4 libadwaita mpv yt-dlp
 # optional: ffmpeg (audio extraction and media conversion),
 #           aria2 (faster multi-connection downloads)
 sudo pacman -S ffmpeg aria2
 
 # Ubuntu/Debian (22.04+)
-sudo apt install libgtk-4-1 libadwaita-1-0 \
-                 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-                 gstreamer1.0-plugins-bad gstreamer1.0-gtk4 \
-                 gstreamer1.0-vaapi va-driver-all yt-dlp ffmpeg aria2
+sudo apt install libgtk-4-1 libadwaita-1-0 libmpv2 yt-dlp ffmpeg aria2
 
 # Fedora
-sudo dnf install gtk4 libadwaita gstreamer1-plugins-base \
-                 gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-                 gstreamer1-vaapi yt-dlp ffmpeg aria2
+sudo dnf install gtk4 libadwaita mpv-libs yt-dlp ffmpeg aria2
 ```
 
 > Le lecteur intégré est un **aperçu léger en 360p** (flux progressif, très
 > stable) pour vérifier une vidéo avant de la télécharger — pour la pleine
 > qualité (jusqu'à 4K), utilisez **Télécharger**, qui récupère et fusionne les
-> flux haute résolution dans un fichier propre. Le **décodage vidéo matériel**
-> (`gst-plugin-va` / `gstreamer1.0-vaapi` + un pilote VA-API comme
-> `intel-media-driver`) garde la lecture légère pour le CPU ; les paquets des
-> distributions ci-dessus l'installent automatiquement.
+> flux haute résolution dans un fichier propre. La lecture tourne sur le moteur
+> **libmpv** (cœur de mpv), donc la recherche et le changement de piste se
+> comportent comme dans un vrai lecteur.
 
 Pour **compiler depuis les sources**, ajoutez la chaîne d'outils Rust et les en-têtes de développement :
 
 ```bash
 # Arch Linux
-sudo pacman -S rustup gtk4 libadwaita gstreamer base-devel
+sudo pacman -S rustup gtk4 libadwaita mpv base-devel
 rustup default stable
 ```
 

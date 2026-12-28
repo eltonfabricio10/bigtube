@@ -1,0 +1,492 @@
+//! Minimal libmpv binding for the preview player.
+//!
+//! Only what the player needs: create/initialize, properties, commands,
+//! events and the OpenGL render API used to draw into a `GtkGLArea`.
+//! Written directly against the public C API (`mpv/client.h`,
+//! `mpv/render_gl.h`) so the app carries no extra crate for it; the
+//! system libmpv is the only new dependency.
+//!
+//! Threading: an `Mpv` handle is used from the GTK main thread only.
+//! The wakeup callback runs on an mpv thread and must only poke the
+//! main loop (the player installs one that schedules an idle drain).
+
+#![allow(dead_code)]
+
+use std::ffi::{c_char, c_int, c_void, CString};
+use std::ptr;
+
+#[repr(C)]
+pub struct MpvHandle {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct MpvRenderContext {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct MpvEvent {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventEndFile {
+    reason: c_int,
+    error: c_int,
+    playlist_entry_id: i64,
+    playlist_insert_id: i64,
+    playlist_insert_num_entries: c_int,
+}
+
+#[repr(C)]
+struct MpvRenderParam {
+    type_: c_int,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvOpenglInitParams {
+    get_proc_address: Option<extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
+    get_proc_address_ctx: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvOpenglFbo {
+    fbo: c_int,
+    w: c_int,
+    h: c_int,
+    internal_format: c_int,
+}
+
+pub const EVENT_NONE: i32 = 0;
+pub const EVENT_SHUTDOWN: i32 = 1;
+pub const EVENT_LOG_MESSAGE: i32 = 2;
+pub const EVENT_GET_PROPERTY_REPLY: i32 = 3;
+pub const EVENT_SET_PROPERTY_REPLY: i32 = 4;
+pub const EVENT_COMMAND_REPLY: i32 = 5;
+pub const EVENT_START_FILE: i32 = 6;
+pub const EVENT_END_FILE: i32 = 7;
+pub const EVENT_FILE_LOADED: i32 = 8;
+pub const EVENT_IDLE: i32 = 11;
+pub const EVENT_PLAYBACK_RESTART: i32 = 21;
+pub const EVENT_PROPERTY_CHANGE: i32 = 22;
+
+pub const END_FILE_EOF: i32 = 0;
+pub const END_FILE_STOP: i32 = 2;
+pub const END_FILE_QUIT: i32 = 3;
+pub const END_FILE_ERROR: i32 = 4;
+pub const END_FILE_REDIRECT: i32 = 5;
+
+const FORMAT_NONE: c_int = 0;
+const FORMAT_STRING: c_int = 1;
+const FORMAT_FLAG: c_int = 3;
+const FORMAT_INT64: c_int = 4;
+const FORMAT_DOUBLE: c_int = 5;
+
+const RENDER_PARAM_API_TYPE: c_int = 1;
+const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+const RENDER_PARAM_OPENGL_FBO: c_int = 3;
+const RENDER_PARAM_FLIP_Y: c_int = 4;
+
+#[link(name = "mpv")]
+extern "C" {
+    fn mpv_create() -> *mut MpvHandle;
+    fn mpv_initialize(ctx: *mut MpvHandle) -> c_int;
+    fn mpv_terminate_destroy(ctx: *mut MpvHandle);
+    fn mpv_set_option_string(
+        ctx: *mut MpvHandle,
+        name: *const c_char,
+        data: *const c_char,
+    ) -> c_int;
+    fn mpv_set_property_string(
+        ctx: *mut MpvHandle,
+        name: *const c_char,
+        data: *const c_char,
+    ) -> c_int;
+    fn mpv_get_property(
+        ctx: *mut MpvHandle,
+        name: *const c_char,
+        format: c_int,
+        data: *mut c_void,
+    ) -> c_int;
+    fn mpv_command(ctx: *mut MpvHandle, args: *const *const c_char) -> c_int;
+    fn mpv_wait_event(ctx: *mut MpvHandle, timeout: f64) -> *mut MpvEvent;
+    fn mpv_set_wakeup_callback(
+        ctx: *mut MpvHandle,
+        cb: Option<extern "C" fn(*mut c_void)>,
+        d: *mut c_void,
+    );
+    fn mpv_error_string(error: c_int) -> *const c_char;
+    fn mpv_render_context_create(
+        res: *mut *mut MpvRenderContext,
+        mpv: *mut MpvHandle,
+        params: *mut MpvRenderParam,
+    ) -> c_int;
+    fn mpv_render_context_set_update_callback(
+        ctx: *mut MpvRenderContext,
+        callback: Option<extern "C" fn(*mut c_void)>,
+        callback_ctx: *mut c_void,
+    );
+    fn mpv_render_context_update(ctx: *mut MpvRenderContext) -> u64;
+    fn mpv_render_context_render(ctx: *mut MpvRenderContext, params: *mut MpvRenderParam) -> c_int;
+    fn mpv_render_context_free(ctx: *mut MpvRenderContext);
+}
+
+fn cstring(s: &str) -> CString {
+    // URLs and option values never carry NUL; strip defensively instead
+    // of failing playback.
+    CString::new(s.replace('\0', "")).expect("no NUL after strip")
+}
+
+pub fn error_string(error: i32) -> String {
+    unsafe {
+        let ptr = mpv_error_string(error);
+        if ptr.is_null() {
+            return format!("mpv error {error}");
+        }
+        std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned()
+    }
+}
+
+/// One drained mpv event, reduced to what the player reacts to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    FileLoaded,
+    PlaybackRestart,
+    EndFile { reason: i32, error: i32 },
+    Idle,
+    Shutdown,
+    Other(i32),
+}
+
+pub struct Mpv {
+    handle: *mut MpvHandle,
+}
+
+impl Mpv {
+    /// Create and initialize a handle configured for embedded preview:
+    /// libmpv video output (rendered by us into a GtkGLArea), no OSC,
+    /// no key bindings, no yt-dlp of its own (URLs arrive resolved).
+    pub fn new() -> Result<Self, String> {
+        let handle = unsafe { mpv_create() };
+        if handle.is_null() {
+            return Err("mpv_create failed".into());
+        }
+        let mpv = Self { handle };
+        for (name, value) in [
+            ("vo", "libmpv"),
+            ("alpha", "no"),
+            ("osc", "no"),
+            ("input-default-bindings", "no"),
+            ("input-vo-keyboard", "no"),
+            ("terminal", "no"),
+            ("ytdl", "no"),
+            ("idle", "yes"),
+            ("keep-open", "no"),
+            ("cache", "yes"),
+            ("demuxer-max-bytes", "64MiB"),
+            ("demuxer-max-back-bytes", "32MiB"),
+            ("audio-client-name", "BigTube"),
+            ("hwdec", "no"),
+            ("video-sync", "display-resample"),
+        ] {
+            let rc = mpv.set_option(name, value);
+            if rc < 0 {
+                tracing::warn!("mpv option {name}={value} refused: {}", error_string(rc));
+            }
+        }
+        let rc = unsafe { mpv_initialize(handle) };
+        if rc < 0 {
+            return Err(format!("mpv_initialize failed: {}", error_string(rc)));
+        }
+        Ok(mpv)
+    }
+
+    fn set_option(&self, name: &str, value: &str) -> i32 {
+        unsafe {
+            mpv_set_option_string(self.handle, cstring(name).as_ptr(), cstring(value).as_ptr())
+        }
+    }
+
+    pub fn set_property(&self, name: &str, value: &str) -> i32 {
+        unsafe {
+            mpv_set_property_string(self.handle, cstring(name).as_ptr(), cstring(value).as_ptr())
+        }
+    }
+
+    pub fn set_flag(&self, name: &str, value: bool) -> i32 {
+        self.set_property(name, if value { "yes" } else { "no" })
+    }
+
+    pub fn get_double(&self, name: &str) -> Option<f64> {
+        let mut value = 0f64;
+        let rc = unsafe {
+            mpv_get_property(
+                self.handle,
+                cstring(name).as_ptr(),
+                FORMAT_DOUBLE,
+                &mut value as *mut f64 as *mut c_void,
+            )
+        };
+        (rc >= 0).then_some(value)
+    }
+
+    pub fn get_flag(&self, name: &str) -> Option<bool> {
+        let mut value: c_int = 0;
+        let rc = unsafe {
+            mpv_get_property(
+                self.handle,
+                cstring(name).as_ptr(),
+                FORMAT_FLAG,
+                &mut value as *mut c_int as *mut c_void,
+            )
+        };
+        (rc >= 0).then_some(value != 0)
+    }
+
+    pub fn get_string(&self, name: &str) -> Option<String> {
+        let mut ptr: *mut c_char = ptr::null_mut();
+        let rc = unsafe {
+            mpv_get_property(
+                self.handle,
+                cstring(name).as_ptr(),
+                FORMAT_STRING,
+                &mut ptr as *mut *mut c_char as *mut c_void,
+            )
+        };
+        if rc < 0 || ptr.is_null() {
+            return None;
+        }
+        let text = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        // mpv strings are freed with mpv_free; leaking a short property
+        // string per call would add up on a 500ms tick, so free it.
+        unsafe { mpv_free(ptr as *mut c_void) };
+        Some(text)
+    }
+
+    pub fn command(&self, args: &[&str]) -> i32 {
+        let owned: Vec<CString> = args.iter().map(|a| cstring(a)).collect();
+        let mut ptrs: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
+        ptrs.push(ptr::null());
+        unsafe { mpv_command(self.handle, ptrs.as_ptr()) }
+    }
+
+    /// Load `url`, replacing whatever is playing. `audio_url` adds a
+    /// separate audio stream (visionos video+audio) in the same load,
+    /// so the two start in sync instead of racing an `audio-add`.
+    pub fn load(&self, url: &str, audio_url: Option<&str>) -> i32 {
+        // `audio-files` is set before the load (and cleared after) so
+        // the separate audio starts in sync; the per-file options form
+        // of loadfile needs a newer mpv than some distros ship.
+        match audio_url {
+            Some(audio) => {
+                self.set_property("audio-files", &escape_option_value(audio));
+                let rc = self.command(&["loadfile", url, "replace"]);
+                self.set_property("audio-files", "");
+                rc
+            }
+            None => self.command(&["loadfile", url, "replace"]),
+        }
+    }
+
+    pub fn stop(&self) {
+        self.command(&["stop"]);
+    }
+
+    pub fn seek_absolute(&self, seconds: f64) {
+        self.command(&["seek", &format!("{seconds:.3}"), "absolute+exact"]);
+    }
+
+    /// Install the wakeup callback. It runs on an mpv thread: it must
+    /// only signal the main loop, never touch GTK or this handle.
+    pub fn set_wakeup(&self, cb: extern "C" fn(*mut c_void), ctx: *mut c_void) {
+        unsafe { mpv_set_wakeup_callback(self.handle, Some(cb), ctx) };
+    }
+
+    /// Drain every pending event without blocking.
+    pub fn drain_events(&self) -> Vec<Event> {
+        let mut events = Vec::new();
+        loop {
+            let event = unsafe { mpv_wait_event(self.handle, 0.0) };
+            if event.is_null() {
+                break;
+            }
+            let (id, error, data) = unsafe { ((*event).event_id, (*event).error, (*event).data) };
+            match id {
+                EVENT_NONE => break,
+                EVENT_FILE_LOADED => events.push(Event::FileLoaded),
+                EVENT_PLAYBACK_RESTART => events.push(Event::PlaybackRestart),
+                EVENT_IDLE => events.push(Event::Idle),
+                EVENT_SHUTDOWN => events.push(Event::Shutdown),
+                EVENT_END_FILE => {
+                    let reason = if data.is_null() {
+                        END_FILE_ERROR
+                    } else {
+                        unsafe { (*(data as *const MpvEventEndFile)).reason }
+                    };
+                    events.push(Event::EndFile { reason, error });
+                }
+                other => events.push(Event::Other(other)),
+            }
+        }
+        events
+    }
+
+    /// Create the OpenGL render context. The GL context must be current.
+    pub fn create_render_context(&self) -> Result<RenderContext, String> {
+        let api = cstring("opengl");
+        let mut init = MpvOpenglInitParams {
+            get_proc_address: Some(gl_get_proc_address),
+            get_proc_address_ctx: ptr::null_mut(),
+        };
+        let mut params = [
+            MpvRenderParam {
+                type_: RENDER_PARAM_API_TYPE,
+                data: api.as_ptr() as *mut c_void,
+            },
+            MpvRenderParam {
+                type_: RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: &mut init as *mut MpvOpenglInitParams as *mut c_void,
+            },
+            MpvRenderParam {
+                type_: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut ctx: *mut MpvRenderContext = ptr::null_mut();
+        let rc = unsafe { mpv_render_context_create(&mut ctx, self.handle, params.as_mut_ptr()) };
+        if rc < 0 || ctx.is_null() {
+            return Err(format!(
+                "mpv_render_context_create failed: {}",
+                error_string(rc)
+            ));
+        }
+        Ok(RenderContext { ctx })
+    }
+}
+
+impl Drop for Mpv {
+    fn drop(&mut self) {
+        unsafe { mpv_terminate_destroy(self.handle) };
+    }
+}
+
+extern "C" {
+    fn mpv_free(data: *mut c_void);
+}
+
+/// Escape a value for mpv's per-file options string (`key=value,...`):
+/// `%<len>%<value>` is mpv's length-prefixed form and needs no escaping
+/// of commas or equals signs inside URLs.
+fn escape_option_value(value: &str) -> String {
+    format!("%{}%{}", value.len(), value)
+}
+
+pub struct RenderContext {
+    ctx: *mut MpvRenderContext,
+}
+
+impl RenderContext {
+    pub fn set_update_callback(&self, cb: extern "C" fn(*mut c_void), ctx: *mut c_void) {
+        unsafe { mpv_render_context_set_update_callback(self.ctx, Some(cb), ctx) };
+    }
+
+    /// Render one frame into framebuffer `fbo` at `width`x`height`
+    /// device pixels. The GL context must be current.
+    pub fn render(&self, fbo: i32, width: i32, height: i32) {
+        let mut fbo_param = MpvOpenglFbo {
+            fbo,
+            w: width,
+            h: height,
+            internal_format: 0,
+        };
+        let mut flip: c_int = 1;
+        let mut params = [
+            MpvRenderParam {
+                type_: RENDER_PARAM_OPENGL_FBO,
+                data: &mut fbo_param as *mut MpvOpenglFbo as *mut c_void,
+            },
+            MpvRenderParam {
+                type_: RENDER_PARAM_FLIP_Y,
+                data: &mut flip as *mut c_int as *mut c_void,
+            },
+            MpvRenderParam {
+                type_: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        let rc = unsafe { mpv_render_context_render(self.ctx, params.as_mut_ptr()) };
+        if rc < 0 {
+            tracing::warn!("mpv render failed: {}", error_string(rc));
+        }
+    }
+
+    pub fn update(&self) -> u64 {
+        unsafe { mpv_render_context_update(self.ctx) }
+    }
+}
+
+impl Drop for RenderContext {
+    fn drop(&mut self) {
+        unsafe { mpv_render_context_free(self.ctx) };
+    }
+}
+
+/// Resolve GL entry points for mpv through libepoxy, which GTK itself
+/// uses on both Wayland (EGL) and X11 (GLX/EGL). Loaded once by name so
+/// we do not link epoxy directly.
+extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    type GetProcAddress = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    static RESOLVER: std::sync::OnceLock<Option<GetProcAddress>> = std::sync::OnceLock::new();
+    let resolver = RESOLVER.get_or_init(|| unsafe {
+        for (lib_name, symbol) in [
+            ("libepoxy.so.0", "epoxy_get_proc_address"),
+            ("libEGL.so.1", "eglGetProcAddress"),
+            ("libGL.so.1", "glXGetProcAddressARB"),
+        ] {
+            let lib = dlopen(cstring(lib_name).as_ptr(), RTLD_NOW | RTLD_GLOBAL);
+            if lib.is_null() {
+                continue;
+            }
+            let sym = dlsym(lib, cstring(symbol).as_ptr());
+            if !sym.is_null() {
+                return Some(std::mem::transmute::<*mut c_void, GetProcAddress>(sym));
+            }
+        }
+        None
+    });
+    match resolver {
+        Some(get) => unsafe { get(name) },
+        None => ptr::null_mut(),
+    }
+}
+
+const RTLD_NOW: c_int = 2;
+const RTLD_GLOBAL: c_int = 0x100;
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+/// Current GL framebuffer binding, for rendering into GtkGLArea's FBO.
+/// Resolved through the same epoxy path mpv uses.
+pub fn current_framebuffer() -> i32 {
+    type GlGetIntegerv = unsafe extern "C" fn(u32, *mut c_int);
+    const GL_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+    let name = cstring("glGetIntegerv");
+    let ptr = gl_get_proc_address(ptr::null_mut(), name.as_ptr());
+    if ptr.is_null() {
+        return 0;
+    }
+    let get: GlGetIntegerv = unsafe { std::mem::transmute(ptr) };
+    let mut fbo: c_int = 0;
+    unsafe { get(GL_FRAMEBUFFER_BINDING, &mut fbo) };
+    fbo
+}

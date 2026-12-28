@@ -8,7 +8,7 @@ Este documento descreve a estrutura do projeto, como compilar, rodar testes e li
 ## Pré-requisitos
 
 - **Rust** estável (via [rustup](https://rustup.rs/))
-- Bibliotecas de sistema: **GTK4 ≥ 4.12**, **libadwaita ≥ 1.5**, **GStreamer** (base/good/bad + `gst-plugin-gtk4`)
+- Bibliotecas de sistema: **GTK4 ≥ 4.12**, **libadwaita ≥ 1.5**, **libmpv** (pacote `mpv` no Arch, `libmpv-dev` no Debian/Ubuntu)
 - **gettext** (`msgfmt`) para compilar as traduções
 - Em tempo de execução: **yt-dlp**; opcionalmente **ffmpeg** para conversão
 

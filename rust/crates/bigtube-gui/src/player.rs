@@ -1,11 +1,17 @@
-//! GStreamer player (port decision: GStreamer-only, no MPV fallback).
+//! libmpv player.
 //!
-//! A GStreamer pipeline renders video into a `gtk4paintablesink`, whose
-//! `paintable` is shown in a `Gtk.Picture` inside a detachable video window.
-//! The bottom player bar holds the transport controls, mirroring the Python
-//! `control_box`: thumbnail, title + artist, prev/play/stop/next, current time /
-//! seek / total time, volume, and a video-window toggle. Stream URLs are
-//! resolved via `bigtube_core::player`.
+//! mpv renders into a `GtkGLArea` through its OpenGL render API; the same
+//! surface moves between the bottom bar miniature and the detachable video
+//! window. The bottom player bar holds the transport controls, mirroring
+//! the Python `control_box`: thumbnail, title + artist, prev/play/stop/next,
+//! current time / seek / total time, volume, and a video-window toggle.
+//! Stream URLs are resolved via `bigtube_core::player`; googlevideo URLs
+//! still go through the local bounded-range proxy, because the CDN refuses
+//! the open-ended range requests HTTP clients make (measured 2026-12-17).
+//!
+//! Engine history: the Python original could not embed mpv in GTK on
+//! Wayland, so the port used GStreamer; that pipeline's seek, stale-bus
+//! and source-lifetime failures (2026-12-27) are what this replaces.
 //!
 //! Playback is queue-based: `play_queue` seeds a list and an index; prev/next and
 //! end-of-stream walk the queue.
@@ -17,17 +23,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gst::prelude::*;
-use gstreamer as gst;
 use gtk::glib;
 use gtk::prelude::GestureSingleExt;
 use gtk::prelude::WidgetExt;
 
 use bigtube_core::player::{extract_stream_urls, StreamError, StreamSource, StreamUrls};
-use bigtube_core::preview_proxy::{proxy_googlevideo, PreviewProxy};
+use bigtube_core::preview_proxy::{proxy_any, proxy_googlevideo, PreviewProxy};
 use serde_json::json;
 
 use crate::i18n::tr;
+use crate::mpv::{self, Event as MpvEvent, Mpv, RenderContext};
 use crate::objects::NowPlaying;
 
 const PIP_MIN_WIDTH: i32 = 256;
@@ -183,10 +188,11 @@ impl RepeatMode {
 }
 
 pub struct Player {
-    pipeline: gst::Pipeline,
-    video_queue: gst::Element,
-    audio_queue: gst::Element,
-    sources: RefCell<Vec<gst::Element>>,
+    mpv: Rc<Mpv>,
+    // The single GL surface mpv renders into; reparented between the
+    // bottom-bar miniature and the video window overlay.
+    gl_area: gtk::GLArea,
+    thumb_clamp: gtk::ScrolledWindow,
     thumb: gtk::Image,
     title_lbl: gtk::Label,
     artist_lbl: gtk::Label,
@@ -197,7 +203,7 @@ pub struct Player {
     btn_fwd10: gtk::Button,
     btn_stop: gtk::Button,
     spinner: gtk::DrawingArea,
-    scale: gtk::ProgressBar,
+    scale: gtk::Scale,
     time_cur: gtk::Label,
     time_tot: gtk::Label,
     thumb_stack: gtk::Stack,
@@ -228,7 +234,7 @@ pub struct Player {
     ov_return: gtk::Button,
     ov_close: gtk::Button,
     ov_fs: gtk::Button,
-    ov_scale: gtk::ProgressBar,
+    ov_scale: gtk::Scale,
     ov_cur: gtk::Label,
     ov_tot: gtk::Label,
     ov_volume: gtk::MenuButton,
@@ -250,9 +256,6 @@ pub struct Player {
     // times (measured 2026-12-18: the thumb bounced straight back, the
     // pipeline errored and the player skipped to the next track).
     duration: Rc<Cell<f64>>,
-    // True once the sources were swapped to the proxy cache files;
-    // seeks then go straight to the pipeline without swapping again.
-    on_cache_files: Cell<bool>,
     // Accumulated seek target while clicks keep coming; only the
     // settled target fires, so rapid +-10 clicks do not restart the
     // pipeline on every click (measured 2026-12-18: repeated clicks
@@ -283,101 +286,93 @@ pub struct Player {
     now_playing: NowPlaying,
     // End-of-track behaviour (persisted as "player_repeat").
     repeat_mode: Cell<RepeatMode>,
-    // Keeps the pipeline bus watch alive: its guard removes the watch on drop,
-    // so it must outlive `build()`.
-    _bus_watch: RefCell<Option<gst::bus::BusWatchGuard>>,
     on_stream_error: Rc<dyn Fn(StreamError)>,
 }
 
-/// Build the player and its bottom bar widget, or `None` when the required
-/// GStreamer elements are missing. A missing video stack must NOT take down the
-/// whole app (downloads/conversion still work) — every caller already treats the
-/// player as optional, so we just disable playback and skip the transport bar.
+/// Build the player and its bottom bar widget, or `None` when libmpv is
+/// unavailable. A missing video stack must NOT take down the whole app
+/// (downloads/conversion still work) — every caller already treats the
+/// player as optional, so we just disable playback and skip the bar.
 pub fn build(
     parent: &adw::ApplicationWindow,
     on_stream_error: Rc<dyn Fn(StreamError)>,
 ) -> Option<(Rc<Player>, gtk::Widget)> {
-    let pipeline = gst::Pipeline::new();
-    let make_element = |factory: &str| match gst::ElementFactory::make(factory).build() {
-        Ok(element) => Some(element),
+    let mpv = match Mpv::new() {
+        Ok(mpv) => Rc::new(mpv),
         Err(error) => {
-            tracing::warn!(
-                "playback disabled — GStreamer element '{factory}' unavailable: {error}"
-            );
-            None
-        }
-    };
-    let video_queue = make_element("queue")?;
-    let video_convert = make_element("videoconvert")?;
-    let sink = match gst::ElementFactory::make("gtk4paintablesink").build() {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(
-                "playback disabled — 'gtk4paintablesink' unavailable \
-                 (install the GStreamer gtk4 plugin): {e}"
-            );
+            tracing::warn!("playback disabled — libmpv unavailable: {error}");
             return None;
         }
     };
-    let paintable: gtk::gdk::Paintable = sink.property("paintable");
+    let render: Rc<RefCell<Option<RenderContext>>> = Rc::new(RefCell::new(None));
 
-    let audio_queue = make_element("queue")?;
-    let audio_convert = make_element("audioconvert")?;
-    let audio_resample = make_element("audioresample")?;
-    let audio_volume = make_element("volume")?;
-    let audio_sink = match gst::ElementFactory::make("pulsesink").build() {
-        Ok(sink) => sink,
-        Err(pulse_error) => match gst::ElementFactory::make("autoaudiosink").build() {
-            Ok(sink) => sink,
-            Err(auto_error) => {
-                tracing::warn!(
-                    "playback disabled — no audio sink available \
-                     (pulsesink: {pulse_error}; autoaudiosink: {auto_error})"
-                );
-                return None;
+    // The one GL surface mpv renders into. It starts in the video window
+    // overlay and moves into the bottom-bar miniature when that window is
+    // closed (see `update_inline`); reparenting unrealizes it, so the
+    // render context is created on realize and freed on unrealize.
+    let gl_area = gtk::GLArea::new();
+    gl_area.set_hexpand(true);
+    gl_area.set_vexpand(true);
+    gl_area.set_auto_render(false);
+    // mpv's render API speaks desktop OpenGL, not GLES.
+    #[allow(deprecated)]
+    gl_area.set_use_es(false);
+    gl_area.set_required_version(3, 3);
+    {
+        let mpv = mpv.clone();
+        let render = render.clone();
+        gl_area.connect_realize(move |area| {
+            area.make_current();
+            if let Some(error) = area.error() {
+                tracing::warn!("playback video surface failed: {error}");
+                return;
             }
-        },
-    };
-    if audio_sink.has_property("client-name") {
-        audio_sink.set_property("client-name", "BigTube");
+            match mpv.create_render_context() {
+                Ok(ctx) => {
+                    // mpv calls this from its own thread when a new frame
+                    // is ready; only poke the main loop from there. The
+                    // area clone is leaked on purpose: the callback must
+                    // never dangle, and one widget reference for the
+                    // process lifetime is the bounded cost.
+                    let area_ref: &'static gtk::GLArea = Box::leak(Box::new(area.clone()));
+                    ctx.set_update_callback(
+                        mpv_frame_ready,
+                        area_ref as *const gtk::GLArea as *mut std::ffi::c_void,
+                    );
+                    render.replace(Some(ctx));
+                    area.queue_render();
+                }
+                Err(error) => tracing::warn!("mpv render context failed: {error}"),
+            }
+        });
     }
-    let sink_controls_volume = audio_sink.has_property("volume") && audio_sink.has_property("mute");
+    {
+        let render = render.clone();
+        gl_area.connect_unrealize(move |area| {
+            area.make_current();
+            render.replace(None);
+        });
+    }
+    {
+        let render = render.clone();
+        gl_area.connect_render(move |area, _context| {
+            if let Some(ctx) = render.borrow().as_ref() {
+                let scale = area.scale_factor();
+                ctx.render(
+                    mpv::current_framebuffer(),
+                    area.width() * scale,
+                    area.height() * scale,
+                );
+            }
+            glib::Propagation::Stop
+        });
+    }
+    {
+        let area = gl_area.clone();
+        gl_area.connect_resize(move |_, _, _| area.queue_render());
+    }
 
-    if let Err(error) = pipeline.add_many([
-        &video_queue,
-        &video_convert,
-        &sink,
-        &audio_queue,
-        &audio_convert,
-        &audio_resample,
-        &audio_volume,
-        &audio_sink,
-    ]) {
-        tracing::warn!("playback disabled — could not build GStreamer pipeline: {error}");
-        return None;
-    }
-    if let Err(error) = gst::Element::link_many([&video_queue, &video_convert, &sink]) {
-        tracing::warn!("playback disabled — could not link video output: {error}");
-        return None;
-    }
-    if let Err(error) = gst::Element::link_many([
-        &audio_queue,
-        &audio_convert,
-        &audio_resample,
-        &audio_volume,
-        &audio_sink,
-    ]) {
-        tracing::warn!("playback disabled — could not link audio output: {error}");
-        return None;
-    }
-
-    // Video surface in a detachable window.
-    let picture = gtk::Picture::new();
-    picture.set_paintable(Some(&paintable));
-    picture.set_can_shrink(true);
-    picture.set_content_fit(gtk::ContentFit::Contain);
-    picture.set_hexpand(true);
-    picture.set_vexpand(true);
+    // Video surface in a detachable window (the GLArea above).
 
     // Plain header bar (just the title + standard window controls). Fullscreen is
     // toggled from the overlay control bar over the video, not the header.
@@ -417,9 +412,10 @@ pub fn build(
 
     let ov_cur = gtk::Label::new(Some("--:--"));
     ov_cur.add_css_class("numeric");
-    // Progress only, no thumb: far seeks through the preview proxy are
-    // unreliable, so position changes go through the ±10s buttons.
-    let ov_scale = gtk::ProgressBar::new();
+    // Seek bar: mpv seeks the proxied stream directly, so the thumb is
+    // back (the GStreamer pipeline could not seek it at all).
+    let ov_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.001);
+    ov_scale.set_draw_value(false);
     ov_scale.set_hexpand(true);
     ov_scale.set_valign(gtk::Align::Center);
     let ov_tot = gtk::Label::new(Some("--:--"));
@@ -462,7 +458,7 @@ pub fn build(
     ov_reveal.set_reveal_child(false);
 
     let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&picture));
+    overlay.set_child(None::<&gtk::Widget>);
     overlay.add_overlay(&ov_reveal);
     // Thin rule under the video (windowed/maximized); dropped in fullscreen.
     overlay.add_css_class("video-frame");
@@ -532,29 +528,24 @@ pub fn build(
     thumb.set_pixel_size(40);
     thumb.set_size_request(THUMB_W, THUMB_H);
 
-    let small_video = gtk::Picture::new();
-    small_video.set_paintable(Some(&paintable));
-    small_video.set_content_fit(gtk::ContentFit::Cover);
-    small_video.set_can_shrink(true);
-    small_video.set_hexpand(false);
-    small_video.set_vexpand(false);
-    small_video.set_size_request(THUMB_W, THUMB_H);
-    // A Picture reports its natural size as the video's full resolution, and a
-    // size_request only sets a *minimum* — so on its own it would grow the bar
-    // to the video size. Wrapping it in a non-scrolling ScrolledWindow clamps
-    // it: the viewport's natural size is its own fixed request, not the child's.
+    // The GLArea moves in here while the video window is closed; the
+    // non-scrolling ScrolledWindow clamps it to the miniature box so the
+    // surface's natural size cannot grow the bar.
     let video_clamp = gtk::ScrolledWindow::new();
     video_clamp.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
     video_clamp.set_hexpand(false);
     video_clamp.set_vexpand(false);
     video_clamp.set_size_request(THUMB_W, THUMB_H);
-    video_clamp.set_child(Some(&small_video));
+    // The GL surface starts life in the miniature: the bar is mapped at
+    // startup, so it realizes and mpv gets its render context before
+    // the first load (a hidden window never realizes it).
+    video_clamp.set_child(Some(&gl_area));
 
     let thumb_stack = gtk::Stack::new();
     thumb_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     thumb_stack.add_named(&thumb, Some("thumb"));
     thumb_stack.add_named(&video_clamp, Some("video"));
-    thumb_stack.set_visible_child_name("thumb");
+    thumb_stack.set_visible_child_name("video");
     thumb_stack.add_css_class("rounded");
     thumb_stack.set_halign(gtk::Align::Center);
     thumb_stack.set_valign(gtk::Align::Center);
@@ -636,7 +627,8 @@ pub fn build(
     // Seek bar with time labels.
     let time_cur = gtk::Label::new(Some("--:--"));
     time_cur.add_css_class("numeric");
-    let scale = gtk::ProgressBar::new();
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.001);
+    scale.set_draw_value(false);
     scale.set_hexpand(true);
     scale.set_valign(gtk::Align::Center);
     let time_tot = gtk::Label::new(Some("--:--"));
@@ -670,17 +662,7 @@ pub fn build(
         .clamp(0.0, 1.0);
     vol_scale.set_value(saved_volume);
     ov_vol_scale.set_value(saved_volume);
-    audio_volume.set_property(
-        "volume",
-        if sink_controls_volume {
-            1.0
-        } else {
-            saved_volume
-        },
-    );
-    if sink_controls_volume {
-        audio_sink.set_property("volume", saved_volume);
-    }
+    mpv.set_property("volume", &format!("{}", saved_volume * 100.0));
 
     // Repeat mode: Off → All → One (persisted; applied after the Player exists).
     let btn_repeat = gtk::ToggleButton::new();
@@ -712,10 +694,9 @@ pub fn build(
     bar.append(&btn_favorites);
 
     let player = Rc::new(Player {
-        pipeline: pipeline.clone(),
-        video_queue: video_queue.clone(),
-        audio_queue: audio_queue.clone(),
-        sources: RefCell::new(Vec::new()),
+        mpv: mpv.clone(),
+        gl_area: gl_area.clone(),
+        thumb_clamp: video_clamp.clone(),
         thumb: thumb.clone(),
         title_lbl,
         artist_lbl,
@@ -763,7 +744,6 @@ pub fn build(
         suppress_motion: Cell::new(false),
         ov_menu_open: Cell::new(false),
         duration: Rc::new(Cell::new(0.0)),
-        on_cache_files: Cell::new(false),
         pending_seek: Cell::new(None),
         seek_gen: Cell::new(0),
         token: Arc::new(AtomicU64::new(0)),
@@ -776,7 +756,6 @@ pub fn build(
         preview_proxies: RefCell::new(Vec::new()),
         now_playing: NowPlaying::new(),
         repeat_mode: Cell::new(RepeatMode::Off),
-        _bus_watch: RefCell::new(None),
         on_stream_error,
     });
 
@@ -941,20 +920,14 @@ pub fn build(
 
         // Push one (volume, muted) state onto the audio output and every mirror.
         let apply: Rc<dyn Fn(f64, bool)> = {
-            let audio_volume = audio_volume.clone();
-            let audio_sink = audio_sink.clone();
+            let mpv = mpv.clone();
             let syncing = syncing.clone();
             let scales = scales.clone();
             let mutes = mutes.clone();
             let buttons = buttons.clone();
             Rc::new(move |value: f64, muted: bool| {
-                if sink_controls_volume {
-                    audio_sink.set_property("volume", value);
-                    audio_sink.set_property("mute", muted);
-                } else {
-                    audio_volume.set_property("volume", value);
-                    audio_volume.set_property("mute", muted);
-                }
+                mpv.set_property("volume", &format!("{}", value * 100.0));
+                mpv.set_flag("mute", muted);
                 if syncing.replace(true) {
                     return; // already mirroring this change
                 }
@@ -1040,17 +1013,6 @@ pub fn build(
         });
         video_window.add_controller(key);
     }
-    // Swap the miniature from thumbnail to live video only once real frames are
-    // flowing, so it never shows a black surface while loading/buffering.
-    {
-        let p = player.clone();
-        paintable.connect_invalidate_contents(move |_| {
-            if !p.showing_frames.get() {
-                p.showing_frames.set(true);
-                p.update_inline();
-            }
-        });
-    }
     // While the big window is open, show the static thumbnail in the bar; when
     // it closes, return to the inline video.
     {
@@ -1059,6 +1021,7 @@ pub fn build(
         let p = player.clone();
         video_window.connect_show(move |_| {
             stack.set_visible_child_name("thumb");
+            p.update_inline();
             // The control bar starts hidden each time the window opens; it shows
             // again on the first pointer motion.
             reveal.set_reveal_child(false);
@@ -1192,82 +1155,23 @@ pub fn build(
         });
     }
 
-    // Bus watch: handle buffering (HLS/network streams), advance on EOS, stop on
-    // error.
-    if let Some(bus) = pipeline.bus() {
+    // mpv events, drained on a short tick: end-of-file advances the
+    // queue, errors skip like the old bus watch did. Polling keeps every
+    // mpv call on the main thread; 50ms is far below human notice.
+    {
         let p = player.clone();
-        let watch = bus.add_watch_local(move |_, msg| {
-            match msg.view() {
-                // Network/adaptive (HLS) streams pause to fill the buffer and
-                // post BUFFERING messages — we MUST pause until 100%, then
-                // resume, or playback stalls and nothing ever shows.
-                gst::MessageView::Buffering(b) => {
-                    let percent = b.percent();
-                    if percent < 100 {
-                        let _ = p.pipeline.set_state(gst::State::Paused);
-                        p.set_loading(true);
-                    } else {
-                        p.set_loading(false);
-                        // Only resume if something is still meant to be playing.
-                        // A BUFFERING(100) queued just before stop() (or before
-                        // the next track's URI is set) would otherwise flip the
-                        // pipeline back to Playing and resurrect the old stream.
-                        if !p.paused_by_user.get() && !p.now_playing.url().is_empty() {
-                            let _ = p.pipeline.set_state(gst::State::Playing);
-                        }
-                    }
-                }
-                gst::MessageView::Eos(_) => {
-                    if !p.stream_active.replace(false) {
-                        return glib::ControlFlow::Continue;
-                    }
-                    let advanced = p.advance_after_eos();
-                    if !advanced {
-                        p.stop();
-                    }
-                }
-                gst::MessageView::Error(err) => {
-                    // An error from a source that is no longer in the
-                    // pipeline belongs to the previous track: its proxy
-                    // was dropped on the switch, its souphttpsrc dies
-                    // with "streaming stopped, reason error (-5)", and
-                    // advancing here skips the NEW track (log
-                    // 2026-12-27, uridecodebin numbers climbing by 2).
-                    if !is_current_source(&p, err.src()) {
-                        return glib::ControlFlow::Continue;
-                    }
-                    if !p.stream_active.replace(false) {
-                        return glib::ControlFlow::Continue;
-                    }
-                    let error = err.error().to_string();
-                    // Debug + source name the element that failed; the
-                    // plain error alone ("Internal data stream error")
-                    // cannot tell a proxy truncation from a decoder
-                    // failure (one unexplained skip, 2026-12-27).
-                    let dbg_info = err.debug().unwrap_or_default();
-                    let source = err
-                        .src()
-                        .map(|src| src.name().to_string())
-                        .unwrap_or_default();
-                    tracing::error!(
-                        "GStreamer error: {error} (source: {source}, debug: {dbg_info})"
-                    );
-                    // No bot-block dialog from a mid-playback pipeline
-                    // error: a dropped connection also surfaces here as
-                    // Forbidden/502 from the proxy, and blaming YouTube
-                    // for a network failure misleads (reported
-                    // 2026-12-27). Explicit blocks are reported by the
-                    // extraction path, which sees yt-dlp's own wording.
-                    p.handle_stream_error();
-                }
-                _ => {}
-            }
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            p.drain_mpv_events();
             glib::ControlFlow::Continue
         });
-        // Hold the guard for the player's lifetime; dropping it removes the watch.
-        if let Ok(guard) = watch {
-            player._bus_watch.replace(Some(guard));
-        }
+    }
+    // Seek bars: dragging schedules one seek once the thumb settles.
+    for seek_scale in [&scale, &ov_scale] {
+        let p = player.clone();
+        seek_scale.connect_change_value(move |_, _, value| {
+            p.request_seek_fraction(value);
+            glib::Propagation::Proceed
+        });
     }
 
     // Position/duration update loop.
@@ -1281,6 +1185,8 @@ pub fn build(
 
     // Start idle: nothing playing, all controls disabled.
     player.set_controls_enabled(false);
+    #[cfg(debug_assertions)]
+    maybe_run_self_test(&player);
 
     Some((player, bar.upcast()))
 }
@@ -1444,28 +1350,20 @@ impl Player {
 
         // Stop the previous stream NOW so it doesn't keep playing (audio/video)
         // while we resolve/buffer the new one — the switch must be clean.
-        let _ = self.pipeline.set_state(gst::State::Null);
+        self.mpv.stop();
         // Drop the previous item's proxies NOW, not at start_stream:
         // their downloaders would keep fetching (and retrying) against
         // googlevideo while the new item resolves, and parallel streams
         // from one IP get refused with 403.
         self.preview_proxies.borrow_mut().clear();
-        // Forget the old sources too, so their late errors are
-        // recognized as stale instead of advancing the new queue.
-        // They must leave the pipeline as well: clearing only the
-        // list left dead decodebins linked to the queues and even
-        // local files stopped playing (reported 2026-12-27).
-        for source in self.sources.borrow_mut().drain(..) {
-            let _ = self.pipeline.remove(&source);
-        }
 
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
         self.duration.set(0.0);
-        self.scale.set_fraction(0.0);
+        self.scale.set_value(0.0);
         self.time_cur.set_text(&fmt_time(0.0));
         self.time_tot.set_text("--:--");
-        self.ov_scale.set_fraction(0.0);
+        self.ov_scale.set_value(0.0);
         self.ov_cur.set_text(&fmt_time(0.0));
         self.ov_tot.set_text("--:--");
 
@@ -1548,79 +1446,53 @@ impl Player {
         }
     }
 
-    /// Configure one muxed or two separate sources, then start playback.
+    /// Load one muxed or two separate sources into mpv and play.
     /// googlevideo sources are served through the local bounded-range
-    /// proxy, since the CDN refuses the open-ended requests GStreamer makes.
+    /// proxy, since the CDN refuses open-ended range requests.
     fn start_stream(&self, streams: StreamUrls) {
         self.paused_by_user.set(false);
-        let _ = self.pipeline.set_state(gst::State::Null);
-        for source in self.sources.borrow_mut().drain(..) {
-            let _ = self.pipeline.remove(&source);
-        }
         self.preview_proxies.borrow_mut().clear();
-        self.on_cache_files.set(false);
         self.pending_seek.set(None);
 
-        let video_uri = self.proxied_uri(&streams.video);
-        let (video_uri, video_headers, audio_source) = match streams.audio {
-            Some(audio) => (video_uri, streams.video.headers, Some(audio)),
-            None => (video_uri, streams.video.headers, None),
-        };
-        let sources = match audio_source {
-            Some(audio) => {
-                let video_source =
-                    match self.add_uri_source(&video_uri, &video_headers, true, false) {
-                        Ok(source) => source,
-                        Err(error) => {
-                            tracing::warn!("could not add preview video stream: {error}");
-                            self.set_loading(false);
-                            return;
-                        }
-                    };
-                let audio_uri = self.proxied_uri(&audio);
-                match self.add_uri_source(&audio_uri, &audio.headers, false, true) {
-                    Ok(audio_source) => vec![video_source, audio_source],
-                    Err(error) => {
-                        tracing::warn!("could not add preview audio stream: {error}");
-                        let _ = self.pipeline.remove(&video_source);
-                        self.set_loading(false);
-                        return;
-                    }
-                }
+        // Present the same identity yt-dlp extracted with.
+        for (name, value) in &streams.video.headers {
+            if name.eq_ignore_ascii_case("user-agent") {
+                self.mpv.set_property("user-agent", value);
+            } else if name.eq_ignore_ascii_case("referer") {
+                self.mpv.set_property("referrer", value);
             }
-            None => match self.add_uri_source(&video_uri, &video_headers, true, true) {
-                Ok(source) => vec![source],
-                Err(error) => {
-                    tracing::warn!("could not add media stream: {error}");
-                    self.set_loading(false);
-                    return;
-                }
-            },
-        };
-        self.sources.replace(sources);
-        // Drop EOS/Error messages still queued from the previous item so
-        // they cannot skip this track before it even starts.
-        if let Some(bus) = self.pipeline.bus() {
-            bus.set_flushing(true);
-            bus.set_flushing(false);
         }
-        if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
-            tracing::warn!("could not start media pipeline: {error}");
-            let _ = self.pipeline.set_state(gst::State::Null);
-            for source in self.sources.borrow_mut().drain(..) {
-                let _ = self.pipeline.remove(&source);
-            }
+
+        let video_uri = self.proxied_uri(&streams.video);
+        let audio_uri = streams.audio.as_ref().map(|audio| self.proxied_uri(audio));
+        self.mpv.set_flag("pause", false);
+        let rc = self.mpv.load(&video_uri, audio_uri.as_deref());
+        if rc < 0 {
+            tracing::warn!("mpv loadfile refused: {}", mpv::error_string(rc));
             self.set_loading(false);
             return;
         }
         self.stream_active.set(true);
         self.set_play_icon("bigtube-media-playback-pause-symbolic");
+        self.gl_area.queue_render();
     }
 
-    /// The URI GStreamer should open for `source`: the local proxy for
+    /// The URI mpv should open for `source`: the local proxy for
     /// googlevideo streams, the direct URL otherwise.
+    /// `BIGTUBE_PREVIEW_DIRECT=1` bypasses the proxy (diagnostic: proves
+    /// whether mpv alone can ride googlevideo's range rules).
     fn proxied_uri(&self, source: &StreamSource) -> String {
-        match proxy_googlevideo(source) {
+        if std::env::var_os("BIGTUBE_PREVIEW_DIRECT").is_some() {
+            return stream_uri(source);
+        }
+        let proxied = if std::env::var_os("BIGTUBE_PREVIEW_FORCE_PROXY").is_some()
+            && source.url.starts_with("http")
+        {
+            proxy_any(source)
+        } else {
+            proxy_googlevideo(source)
+        };
+        match proxied {
             Some(proxy) => {
                 let uri = proxy.local_url().to_string();
                 self.preview_proxies.borrow_mut().push(proxy);
@@ -1630,53 +1502,65 @@ impl Player {
         }
     }
 
-    fn add_uri_source(
-        &self,
-        uri: &str,
-        headers: &[(String, String)],
-        accepts_video: bool,
-        accepts_audio: bool,
-    ) -> Result<gst::Element, glib::BoolError> {
-        let source = gst::ElementFactory::make("uridecodebin").build()?;
-        source.set_property("uri", uri);
-        let headers = headers.to_vec();
-        source.connect("source-setup", false, move |values| {
-            if let Ok(http_source) = values[1].get::<gst::Element>() {
-                configure_http_source(&http_source, &headers);
-            }
-            None
-        });
-
-        let video_sink_pad = self
-            .video_queue
-            .static_pad("sink")
-            .expect("video queue sink");
-        let audio_sink_pad = self
-            .audio_queue
-            .static_pad("sink")
-            .expect("audio queue sink");
-        source.connect_pad_added(move |_, source_pad| {
-            let caps = source_pad
-                .current_caps()
-                .unwrap_or_else(|| source_pad.query_caps(None));
-            let Some(media_type) = caps.structure(0).map(|structure| structure.name()) else {
-                return;
-            };
-            let sink_pad = if accepts_video && media_type.starts_with("video/") {
-                &video_sink_pad
-            } else if accepts_audio && media_type.starts_with("audio/") {
-                &audio_sink_pad
-            } else {
-                return;
-            };
-            if !sink_pad.is_linked() {
-                if let Err(error) = source_pad.link(sink_pad) {
-                    tracing::warn!("could not link decoded {media_type} stream: {error}");
+    /// React to mpv events. End-of-file advances the queue; an error
+    /// skips to the next track. `stop` end-files are our own switches
+    /// and never advance anything.
+    fn drain_mpv_events(self: &Rc<Self>) {
+        for event in self.mpv.drain_events() {
+            match event {
+                MpvEvent::FileLoaded => {
+                    self.set_loading(false);
+                    if self.video_available.get() {
+                        self.showing_frames.set(true);
+                        self.update_inline();
+                    }
+                    self.gl_area.queue_render();
                 }
+                MpvEvent::PlaybackRestart => {
+                    self.set_loading(false);
+                    self.gl_area.queue_render();
+                }
+                MpvEvent::EndFile { reason, error } => match reason {
+                    mpv::END_FILE_EOF => {
+                        if !self.stream_active.replace(false) {
+                            continue;
+                        }
+                        if !self.advance_after_eos() {
+                            self.stop();
+                        }
+                    }
+                    mpv::END_FILE_ERROR => {
+                        if !self.stream_active.replace(false) {
+                            continue;
+                        }
+                        tracing::error!("mpv stream error: {}", mpv::error_string(error));
+                        self.handle_stream_error();
+                    }
+                    _ => {}
+                },
+                _ => {}
             }
+        }
+    }
+
+    /// Seek-bar drag: settle, then seek to the fraction of duration.
+    fn request_seek_fraction(self: &Rc<Self>, fraction: f64) {
+        let duration = self.duration.get();
+        if duration <= 0.0 {
+            return;
+        }
+        let target = (fraction.clamp(0.0, 1.0) * duration).max(0.0);
+        self.pending_seek.set(Some(target));
+        let gen = self.seek_gen.get().wrapping_add(1);
+        self.seek_gen.set(gen);
+        let player = self.clone();
+        glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            if player.seek_gen.get() != gen {
+                return;
+            }
+            player.pending_seek.set(None);
+            player.do_seek(target);
         });
-        self.pipeline.add(&source)?;
-        Ok(source)
     }
 
     fn prev(self: &Rc<Self>) {
@@ -1939,6 +1823,25 @@ impl Player {
             && !self.video_window.is_visible();
         self.thumb_stack
             .set_visible_child_name(if show_video { "video" } else { "thumb" });
+        // The one GL surface lives wherever it is visible: miniature in
+        // the bar, or the video window overlay (also under PiP, which
+        // moves the whole window content).
+        let in_miniature = self
+            .gl_area
+            .parent()
+            .is_some_and(|parent| parent == self.thumb_clamp.clone().upcast::<gtk::Widget>());
+        // The surface belongs in the overlay only while the video
+        // window (or PiP) is up; otherwise it stays in the miniature,
+        // realized, even while the thumbnail covers it.
+        let want_overlay = self.pip_active.get() || self.video_window.is_visible();
+        if want_overlay && in_miniature {
+            self.thumb_clamp.set_child(None::<&gtk::Widget>);
+            self.video_overlay.set_child(Some(&self.gl_area));
+        } else if !want_overlay && !in_miniature {
+            self.video_overlay.set_child(None::<&gtk::Widget>);
+            self.thumb_clamp.set_child(Some(&self.gl_area));
+        }
+        self.gl_area.queue_render();
     }
 
     /// Enable/disable all transport controls (idle = nothing playing).
@@ -2002,15 +1905,14 @@ impl Player {
     }
 
     fn toggle(&self) {
-        let (_, state, _) = self.pipeline.state(Some(gst::ClockTime::ZERO));
-        if state == gst::State::Playing {
-            self.paused_by_user.set(true);
-            let _ = self.pipeline.set_state(gst::State::Paused);
-            self.set_play_icon("bigtube-media-playback-start-symbolic");
-        } else {
+        if self.mpv.get_flag("pause").unwrap_or(true) {
             self.paused_by_user.set(false);
-            let _ = self.pipeline.set_state(gst::State::Playing);
+            self.mpv.set_flag("pause", false);
             self.set_play_icon("bigtube-media-playback-pause-symbolic");
+        } else {
+            self.paused_by_user.set(true);
+            self.mpv.set_flag("pause", true);
+            self.set_play_icon("bigtube-media-playback-start-symbolic");
         }
     }
 
@@ -2026,10 +1928,10 @@ impl Player {
         self.paused_by_user.set(false);
         self.showing_frames.set(false);
         self.set_loading(false);
-        let _ = self.pipeline.set_state(gst::State::Null);
+        self.mpv.stop();
         self.set_play_icon("bigtube-media-playback-start-symbolic");
-        self.scale.set_fraction(0.0);
-        self.ov_scale.set_fraction(0.0);
+        self.scale.set_value(0.0);
+        self.ov_scale.set_value(0.0);
         self.time_cur.set_text("--:--");
         self.time_tot.set_text("--:--");
         self.ov_cur.set_text("--:--");
@@ -2048,14 +1950,14 @@ impl Player {
     /// inside the already-downloaded cache, unlike a seek-bar drag to a
     /// far position.
     fn seek_relative(self: &Rc<Self>, delta: f64) {
-        let pos = self
-            .pipeline
-            .query_position::<gst::ClockTime>()
-            .map(|t| t.seconds() as f64)
-            .unwrap_or(0.0);
+        let pos = self.mpv.get_double("time-pos").unwrap_or(0.0);
         let dur = self.duration.get();
         let base = self.pending_seek.get().unwrap_or(pos);
-        let target = (base + delta).clamp(0.0, if dur > 0.0 { dur } else { base + delta });
+        let target = if dur > 0.0 {
+            (base + delta).clamp(0.0, dur)
+        } else {
+            (base + delta).max(0.0)
+        };
         self.pending_seek.set(Some(target));
         let gen = self.seek_gen.get().wrapping_add(1);
         self.seek_gen.set(gen);
@@ -2070,125 +1972,38 @@ impl Player {
     }
 
     fn do_seek(self: &Rc<Self>, target: f64) {
-        match self.pipeline.seek_simple(
-            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-            gst::ClockTime::from_seconds(target as u64),
-        ) {
-            Ok(()) => tracing::debug!("seek to {target:.0}s ok"),
-            Err(error) if !self.on_cache_files.get() => {
-                tracing::info!("seek refused ({error}); swapping to cache files");
-                self.swap_to_cache_files(target);
-            }
-            Err(error) => tracing::warn!("seek to {target:.0}s failed: {error}"),
-        }
-    }
-
-    /// GStreamer refuses to seek the fragmented MP4 YouTube serves over
-    /// HTTP, but the same bytes as local files seek fine (measured
-    /// 2026-12-18). Replace the HTTP sources with the proxies' cache
-    /// files — the downloaders keep filling them — then seek once the
-    /// new sources preroll. The proxies stay alive in `preview_proxies`.
-    fn swap_to_cache_files(self: &Rc<Self>, target: f64) {
-        let uris: Vec<String> = self
-            .preview_proxies
-            .borrow()
-            .iter()
-            .map(|proxy| {
-                // No HTTP client reads after the swap, so tell the
-                // downloader to fetch the whole stream into the file.
-                proxy.download_all();
-                format!("file://{}", proxy.cache_path().display())
-            })
-            .collect();
-        if uris.is_empty() {
-            return;
-        }
-        let _ = self.pipeline.set_state(gst::State::Null);
-        for source in self.sources.borrow_mut().drain(..) {
-            let _ = self.pipeline.remove(&source);
-        }
-        let mut sources = Vec::new();
-        for (index, uri) in uris.iter().enumerate() {
-            // Two proxies: video first, then audio. One: muxed.
-            let (accepts_video, accepts_audio) = if uris.len() == 1 {
-                (true, true)
-            } else if index == 0 {
-                (true, false)
-            } else {
-                (false, true)
-            };
-            match self.add_uri_source(uri, &[], accepts_video, accepts_audio) {
-                Ok(source) => sources.push(source),
-                Err(error) => {
-                    tracing::warn!("could not add cache file source: {error}");
-                    return;
-                }
-            }
-        }
-        self.sources.replace(sources);
-        self.on_cache_files.set(true);
-        if let Some(bus) = self.pipeline.bus() {
-            bus.set_flushing(true);
-            bus.set_flushing(false);
-        }
-        self.stream_active.set(true);
-        if let Err(error) = self.pipeline.set_state(gst::State::Playing) {
-            tracing::warn!("could not restart pipeline on cache files: {error}");
-            return;
-        }
-        // Seek once prerolled; retry briefly while the demuxers settle.
-        let player = self.clone();
-        let mut attempts = 0;
-        glib::timeout_add_local(Duration::from_millis(300), move || {
-            attempts += 1;
-            match player.pipeline.seek_simple(
-                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                gst::ClockTime::from_seconds(target as u64),
-            ) {
-                Ok(()) => {
-                    tracing::info!("seek to {target:.0}s on cache files ok");
-                    glib::ControlFlow::Break
-                }
-                Err(error) if attempts < 10 => {
-                    tracing::debug!("cache seek attempt {attempts} refused: {error}");
-                    glib::ControlFlow::Continue
-                }
-                Err(error) => {
-                    tracing::warn!("seek to {target:.0}s on cache files failed: {error}");
-                    glib::ControlFlow::Break
-                }
-            }
-        });
+        // mpv seeks the proxied stream directly: the proxy serves any
+        // aligned chunk on demand, so no cache-file swap is needed.
+        self.mpv.seek_absolute(target);
+        tracing::debug!("seek to {target:.0}s");
     }
 
     fn update_position(&self) {
-        // Nothing playing → skip the position/duration queries. current_state()
-        // is a cheap cached read (no blocking pipeline query), so the 500ms tick
-        // costs almost nothing while idle.
-        let st = self.pipeline.current_state();
-        if st != gst::State::Playing && st != gst::State::Paused {
+        if !self.stream_active.get() {
             return;
         }
-        let pos = self
-            .pipeline
-            .query_position::<gst::ClockTime>()
-            .map(|t| t.seconds() as f64)
-            .unwrap_or(0.0);
-        let dur = self
-            .pipeline
-            .query_duration::<gst::ClockTime>()
-            .map(|t| t.seconds() as f64)
-            .unwrap_or(0.0);
+        // Buffering shows the spinner instead of the play button, but
+        // never while the user paused on purpose.
+        let buffering = self.mpv.get_flag("paused-for-cache").unwrap_or(false);
+        if buffering && !self.paused_by_user.get() {
+            self.set_loading(true);
+        } else if !buffering {
+            self.set_loading(false);
+        }
+        let pos = self.mpv.get_double("time-pos").unwrap_or(0.0);
+        let dur = self.mpv.get_double("duration").unwrap_or(0.0);
         self.duration.set(dur);
         if dur > 0.0 {
-            let frac = pos / dur;
+            let frac = (pos / dur).clamp(0.0, 1.0);
             let cur = fmt_time(pos);
             // Right label counts the remaining time down (e.g. "-12:34").
             let remaining = format!("-{}", fmt_time((dur - pos).max(0.0)));
-            self.scale.set_fraction(frac);
+            if self.pending_seek.get().is_none() {
+                self.scale.set_value(frac);
+                self.ov_scale.set_value(frac);
+            }
             self.time_cur.set_text(&cur);
             self.time_tot.set_text(&remaining);
-            self.ov_scale.set_fraction(frac);
             self.ov_cur.set_text(&cur);
             self.ov_tot.set_text(&remaining);
         }
@@ -2267,68 +2082,6 @@ fn stream_uri(source: &StreamSource) -> String {
     to_uri(&source.url)
 }
 
-/// Whether a bus message source sits inside one of the player's
-/// current uridecodebin sources. Walks parents: the failing element
-/// is usually the souphttpsrc nested inside the decodebin.
-fn is_current_source(player: &Player, src: Option<&gst::Object>) -> bool {
-    let Some(src) = src else { return true };
-    let current: Vec<String> = player
-        .sources
-        .borrow()
-        .iter()
-        .map(|source| source.name().to_string())
-        .collect();
-    if current.is_empty() {
-        // No current source: any error is from a removed one, and the
-        // queue may already hold the next playlist (log 2026-12-27,
-        // uridecodebin0 skipping the first track of a fresh session).
-        return false;
-    }
-    let mut node = Some(src.clone());
-    while let Some(object) = node {
-        if current
-            .iter()
-            .any(|name| name == &object.name().to_string())
-        {
-            return true;
-        }
-        node = object.parent();
-    }
-    false
-}
-
-fn configure_http_source(source: &gst::Element, headers: &[(String, String)]) {
-    let mut extra_headers = gst::Structure::new_empty("headers");
-    let mut has_extra_headers = false;
-    let mut user_agent = None;
-
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("user-agent") {
-            user_agent = Some(value);
-        } else {
-            extra_headers.set(name, value);
-            has_extra_headers = true;
-        }
-    }
-
-    if let Some(user_agent) = user_agent {
-        if source.find_property("user-agent").is_some() {
-            source.set_property("user-agent", user_agent);
-        } else {
-            extra_headers.set("User-Agent", user_agent);
-            has_extra_headers = true;
-        }
-    }
-
-    if has_extra_headers {
-        if source.find_property("extra-headers").is_some() {
-            source.set_property("extra-headers", extra_headers);
-        } else {
-            tracing::warn!("HTTP source does not support yt-dlp request headers");
-        }
-    }
-}
-
 /// Whether a local path looks like a video file (vs audio-only).
 fn is_video_ext(path: &str) -> bool {
     let ext = std::path::Path::new(path)
@@ -2352,6 +2105,249 @@ fn fmt_time(secs: f64) -> String {
     }
 }
 
+/// mpv render update callback: runs on an mpv thread, so it only
+/// schedules a redraw on the main loop. `ctx` is the leaked GLArea
+/// reference installed in `build`.
+extern "C" fn mpv_frame_ready(ctx: *mut std::ffi::c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    // Carry the leaked reference as an address: the idle closure must be
+    // Send, a raw pointer is not, and the widget itself is main-thread.
+    let addr = ctx as usize;
+    glib::idle_add_once(move || {
+        let area = unsafe { &*(addr as *const gtk::GLArea) };
+        area.queue_render();
+    });
+}
+
+/// Automatic player harness (debug builds only): when
+/// `BIGTUBE_PLAYER_TEST_DIR` is set, drive the real player through the
+/// scenarios that broke the GStreamer engine — local file, seek bar,
+/// ±10s, pause, HTTP stream with separate audio, rapid clicks, playlist
+/// switch and a flaky server — then write `results.txt` in that dir and
+/// exit. The HTTP base comes from `BIGTUBE_PLAYER_TEST_HTTP`.
+#[cfg(debug_assertions)]
+fn maybe_run_self_test(player: &Rc<Player>) {
+    let Ok(dir) = std::env::var("BIGTUBE_PLAYER_TEST_DIR") else {
+        return;
+    };
+    let http = std::env::var("BIGTUBE_PLAYER_TEST_HTTP").unwrap_or_default();
+    let player = player.clone();
+    glib::timeout_add_local_once(Duration::from_millis(800), move || {
+        run_self_test(player, dir, http);
+    });
+}
+
+#[cfg(debug_assertions)]
+fn run_self_test(player: Rc<Player>, dir: String, http: String) {
+    #[derive(Clone)]
+    struct Step {
+        name: &'static str,
+        timeout_secs: u64,
+    }
+    let steps = vec![
+        Step {
+            name: "local-file-plays",
+            timeout_secs: 15,
+        },
+        Step {
+            name: "seek-bar",
+            timeout_secs: 10,
+        },
+        Step {
+            name: "seek-minus-10",
+            timeout_secs: 10,
+        },
+        Step {
+            name: "pause-resume",
+            timeout_secs: 10,
+        },
+        Step {
+            name: "http-stream-separate-audio",
+            timeout_secs: 20,
+        },
+        Step {
+            name: "http-seek",
+            timeout_secs: 15,
+        },
+        Step {
+            name: "rapid-clicks-last-wins",
+            timeout_secs: 20,
+        },
+        Step {
+            name: "playlist-switch",
+            timeout_secs: 20,
+        },
+        Step {
+            name: "flaky-server",
+            timeout_secs: 40,
+        },
+        Step {
+            name: "closed-range-via-proxy",
+            timeout_secs: 20,
+        },
+    ];
+    let state = Rc::new(RefCell::new((0usize, 0u64, Vec::<String>::new(), 0.0f64)));
+    let tick_player = player.clone();
+    glib::timeout_add_local(Duration::from_millis(200), move || {
+        let mut st = state.borrow_mut();
+        let (idx, waited_ms, results, mark) = &mut *st;
+        if *idx >= steps.len() {
+            let failed = results.iter().filter(|r| r.starts_with("FAIL")).count();
+            let path = format!("{dir}/results.txt");
+            let _ = std::fs::write(&path, results.join("\n") + "\n");
+            tracing::info!(
+                "player self-test done: {} scenarios, {failed} failed",
+                results.len()
+            );
+            std::process::exit(if failed == 0 { 0 } else { 1 });
+        }
+        let step = &steps[*idx];
+        let pos = tick_player.mpv.get_double("time-pos").unwrap_or(0.0);
+        let dur = tick_player.mpv.get_double("duration").unwrap_or(0.0);
+        if *waited_ms == 0 {
+            // Enter the step.
+            match step.name {
+                "local-file-plays" => {
+                    tick_player.play_local(&format!("{dir}/local.mp4"), "Local", "Test");
+                }
+                "seek-bar" => tick_player.request_seek_fraction(0.5),
+                "seek-minus-10" => {
+                    *mark = pos;
+                    tick_player.seek_relative(-10.0);
+                }
+                "pause-resume" => {
+                    tick_player.toggle();
+                    *mark = pos;
+                }
+                "http-stream-separate-audio" => {
+                    tick_player.start_stream(StreamUrls {
+                        video: StreamSource {
+                            url: format!("{http}/video.mp4"),
+                            headers: Vec::new(),
+                        },
+                        audio: Some(StreamSource {
+                            url: format!("{http}/audio.m4a"),
+                            headers: Vec::new(),
+                        }),
+                    });
+                    tick_player.stream_active.set(true);
+                }
+                "http-seek" => tick_player.request_seek_fraction(0.7),
+                "rapid-clicks-last-wins" => {
+                    let items: Vec<QueueItem> = ["a", "b", "c"]
+                        .iter()
+                        .map(|n| QueueItem {
+                            url: format!("{dir}/{n}.mp4"),
+                            title: format!("Track {n}"),
+                            artist: "Test".into(),
+                            thumbnail: String::new(),
+                            is_local: true,
+                            is_video: true,
+                        })
+                        .collect();
+                    tick_player.play_queue(items, 0);
+                    let p = tick_player.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                        p.play_index(1);
+                        let p2 = p.clone();
+                        glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                            p2.play_index(2);
+                        });
+                    });
+                }
+                "playlist-switch" => {
+                    let dir_owned = dir.clone();
+                    let mk = move |title: &str, file: &str| QueueItem {
+                        url: format!("{dir_owned}/{file}"),
+                        title: title.into(),
+                        artist: "Test".into(),
+                        thumbnail: String::new(),
+                        is_local: true,
+                        is_video: true,
+                    };
+                    tick_player.play_queue(
+                        vec![mk("List1 First", "a.mp4"), mk("List1 Second", "b.mp4")],
+                        0,
+                    );
+                    let p = tick_player.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(600), move || {
+                        p.play_queue(
+                            vec![mk("List2 First", "c.mp4"), mk("List2 Second", "a.mp4")],
+                            0,
+                        );
+                    });
+                }
+                "closed-range-via-proxy" => {
+                    // Server refuses open-ended ranges like googlevideo;
+                    // only the bounded-range proxy gets through.
+                    tick_player.start_stream(StreamUrls {
+                        video: StreamSource {
+                            url: format!("{http}/closed.mp4"),
+                            headers: Vec::new(),
+                        },
+                        audio: None,
+                    });
+                    tick_player.stream_active.set(true);
+                }
+                "flaky-server" => {
+                    tick_player.start_stream(StreamUrls {
+                        video: StreamSource {
+                            url: format!("{http}/flaky.mp4"),
+                            headers: Vec::new(),
+                        },
+                        audio: None,
+                    });
+                    tick_player.stream_active.set(true);
+                }
+                _ => {}
+            }
+        }
+        *waited_ms += 200;
+        let title = tick_player.title_lbl.text().to_string();
+        let passed = match step.name {
+            "local-file-plays" => pos > 1.0 && dur > 5.0,
+            "seek-bar" => dur > 0.0 && pos > dur * 0.4,
+            "seek-minus-10" => pos < *mark - 5.0,
+            "pause-resume" => {
+                if *waited_ms == 1000 {
+                    // Still paused after ~1s: position must not run away.
+                    if tick_player.mpv.get_flag("pause").unwrap_or(false) && pos < *mark + 1.5 {
+                        tick_player.toggle();
+                    }
+                }
+                *waited_ms > 1000 && pos > *mark + 0.5
+            }
+            "http-stream-separate-audio" => pos > 1.0 && dur > 5.0,
+            "http-seek" => dur > 0.0 && pos > dur * 0.6,
+            "rapid-clicks-last-wins" => {
+                tick_player.index.get() == 2 && title == "Track c" && pos > 0.5
+            }
+            "playlist-switch" => title == "List2 First" && pos > 0.5,
+            // Either it rides out the cuts and keeps playing, or the
+            // error path ends the queue cleanly — never a silent freeze.
+            "flaky-server" => pos > 3.0 || !tick_player.stream_active.get(),
+            "closed-range-via-proxy" => pos > 1.0 && dur > 5.0,
+            _ => false,
+        };
+        if passed {
+            results.push(format!("PASS {} (pos={pos:.1} dur={dur:.1})", step.name));
+            *idx += 1;
+            *waited_ms = 0;
+        } else if *waited_ms > step.timeout_secs * 1000 {
+            results.push(format!(
+                "FAIL {} (pos={pos:.1} dur={dur:.1} title={title} index={})",
+                step.name,
+                tick_player.index.get()
+            ));
+            *idx += 1;
+            *waited_ms = 0;
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2370,31 +2366,11 @@ mod tests {
     }
 
     #[test]
-    fn gstreamer_uri_keeps_the_direct_yt_dlp_stream_url() {
+    fn stream_uri_keeps_the_direct_yt_dlp_stream_url() {
         let source = StreamSource {
             url: "https://media.example/direct-stream".into(),
             headers: Vec::new(),
         };
         assert_eq!(stream_uri(&source), source.url);
-    }
-
-    #[test]
-    fn gstreamer_http_source_uses_yt_dlp_user_agent_property() {
-        gst::init().unwrap();
-        let source = gst::ElementFactory::make("souphttpsrc").build().unwrap();
-        configure_http_source(
-            &source,
-            &[
-                ("User-Agent".into(), "yt-dlp test agent".into()),
-                ("Referer".into(), "https://www.youtube.com/".into()),
-            ],
-        );
-
-        assert_eq!(source.property::<String>("user-agent"), "yt-dlp test agent");
-        let headers = source.property::<gst::Structure>("extra-headers");
-        assert_eq!(
-            headers.get::<String>("Referer").unwrap(),
-            "https://www.youtube.com/"
-        );
     }
 }

@@ -1279,8 +1279,8 @@ msgstr "Automatikusan eltávolítja az elemet a listából, ha megszakítják"
 msgid "Automatic"
 msgstr "Automatikus"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
-msgstr "A lejátszás nem érhető el — telepítse a GStreamer gtk4 bővítményt"
+msgid "Playback unavailable — install libmpv (the mpv package)"
+msgstr "A lejátszás nem érhető el — telepítse a libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Az átalakítás sikertelen"

@@ -1280,8 +1280,8 @@ msgstr "Automatycznie usuwa element z listy po jego anulowaniu"
 msgid "Automatic"
 msgstr "Automatyczny"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
-msgstr "Odtwarzanie niedostępne — zainstaluj wtyczkę gtk4 GStreamer"
+msgid "Playback unavailable — install libmpv (the mpv package)"
+msgstr "Odtwarzanie niedostępne — zainstaluj libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Konwersja nie powiodła się"

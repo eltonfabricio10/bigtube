@@ -8,6 +8,7 @@ mod cli;
 mod dialog;
 mod i18n;
 mod logging;
+mod mpv;
 mod objects;
 mod player;
 mod playlist;
@@ -57,8 +58,6 @@ fn main() {
         };
         std::env::set_var("GSK_DEBUG", gsk_debug);
     }
-
-    gstreamer::init().expect("GStreamer init failed");
 
     // Register the bundled symbolic icons so the app never shows broken/missing
     // glyphs when the system icon theme lacks them. The matching resource path is

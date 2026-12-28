@@ -1273,8 +1273,8 @@ msgstr "Automatically remove an item from the list when it is cancelled"
 msgid "Automatic"
 msgstr "Automatic"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
-msgstr "Playback unavailable — install the GStreamer gtk4 plugin"
+msgid "Playback unavailable — install libmpv (the mpv package)"
+msgstr "Playback unavailable — install libmpv (the mpv package)"
 
 msgid "Conversion failed"
 msgstr "Conversion failed"

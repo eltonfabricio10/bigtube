@@ -1037,7 +1037,7 @@ fn ask_remove_link_from_history(state: &Rc<AppState>, query: &str, body: String)
 fn play_from_store(state: &Rc<AppState>, store: &gio::ListStore, clicked: &VideoObject) {
     let Some(player) = state.player.borrow().clone() else {
         state.toast(&tr(
-            "Playback unavailable — install the GStreamer gtk4 plugin",
+            "Playback unavailable — install libmpv (the mpv package)",
         ));
         return;
     };

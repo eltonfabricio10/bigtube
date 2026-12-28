@@ -20,13 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install GTK4 / libadwaita / GStreamer dev libraries
+      - name: Install GTK4 / libadwaita / libmpv dev libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libgtk-4-dev libadwaita-1-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-good gettext
+            libgtk-4-dev libadwaita-1-dev libmpv-dev gettext
 
       - name: Rust toolchain
         run: rustup component add rustfmt clippy

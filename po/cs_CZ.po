@@ -1274,9 +1274,9 @@ msgstr "Při zrušení automaticky odebere položku ze seznamu"
 msgid "Automatic"
 msgstr "Automaticky"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
+msgid "Playback unavailable — install libmpv (the mpv package)"
 msgstr ""
-"Přehrávání není dostupné – nainstalujte zásuvný modul gtk4 pro GStreamer"
+"Přehrávání není dostupné – nainstalujte libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Převod selhal"

@@ -1281,8 +1281,8 @@ msgstr "Elimină automat un element din listă când este anulat"
 msgid "Automatic"
 msgstr "Automat"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
-msgstr "Redare indisponibilă — instalați modulul gtk4 pentru GStreamer"
+msgid "Playback unavailable — install libmpv (the mpv package)"
+msgstr "Redare indisponibilă — instalați libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Conversia a eșuat"

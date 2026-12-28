@@ -1277,9 +1277,9 @@ msgstr "Entfernt ein Element aus der Liste, wenn es abgebrochen wird"
 msgid "Automatic"
 msgstr "Automatisch"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
+msgid "Playback unavailable — install libmpv (the mpv package)"
 msgstr ""
-"Wiedergabe nicht verfügbar — installieren Sie das GStreamer-gtk4-Plugin"
+"Wiedergabe nicht verfügbar — installieren Sie das libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Konvertierung fehlgeschlagen"

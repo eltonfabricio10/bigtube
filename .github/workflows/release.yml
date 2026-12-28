@@ -97,7 +97,7 @@ jobs:
       - name: Install build tooling
         run: |
           pacman -Syu --noconfirm git github-cli rust gettext \
-            gtk4 libadwaita gstreamer gst-plugins-base
+            gtk4 libadwaita mpv
 
       - uses: actions/checkout@v6
         with:
@@ -166,8 +166,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential pkg-config gettext \
-            libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev ruby ruby-dev librsvg2-bin
+            libgtk-4-dev libadwaita-1-dev libmpv-dev \
+            ruby ruby-dev librsvg2-bin
           gem install --no-document fpm
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain stable --profile minimal
@@ -201,18 +201,14 @@ jobs:
 
           fpm -s dir -t deb \
             -n bigtube -v "$PKGVER" --iteration 1 -a amd64 \
-            --description "Universal Multimedia Downloader (GTK4/libadwaita + GStreamer)" \
+            --description "Universal Multimedia Downloader (GTK4/libadwaita + libmpv)" \
             --url "https://github.com/eltonfabricio10/bigtube" \
             --license MIT --category net \
             --maintainer "eltonff <eltonfabricio10@gmail.com>" \
             --vendor "eltonff" \
             --provides bigtube --conflicts bigtube --replaces bigtube \
             --depends libgtk-4-1 --depends libadwaita-1-0 \
-            --depends libgstreamer1.0-0 --depends gstreamer1.0-plugins-base \
-            --depends gstreamer1.0-plugins-good --depends gstreamer1.0-gtk4 \
-            --deb-recommends gstreamer1.0-plugins-bad \
-            --deb-recommends gstreamer1.0-libav \
-            --deb-recommends gstreamer1.0-vaapi --deb-recommends va-driver-all \
+            --depends libmpv2 \
             --deb-recommends ffmpeg \
             --deb-suggests aria2 \
             -C "$stage" usr
@@ -241,8 +237,8 @@ jobs:
         run: |
           dnf -y install \
             ca-certificates curl git gcc pkgconf-pkg-config gettext make \
-            gtk4-devel libadwaita-devel gstreamer1-devel \
-            gstreamer1-plugins-base-devel ruby ruby-devel rpm-build \
+            gtk4-devel libadwaita-devel mpv-devel \
+            ruby ruby-devel rpm-build \
             librsvg2-tools \
             redhat-rpm-config
           gem install --no-document fpm
@@ -276,21 +272,18 @@ jobs:
           stage="$GITHUB_WORKSPACE/stage"
           bash rust/packaging/stage-tree.sh "$stage"
 
-          # ffmpeg and the gtk4 sink live in RPM Fusion (not Fedora's default
-          # repos), so they're documented rather than hard-required to keep the
-          # package installable everywhere.
+          # mpv-libs and ffmpeg live in RPM Fusion (not Fedora's default
+          # repos); mpv-libs is hard-required (the binary links libmpv),
+          # ffmpeg stays documented to keep the package installable.
           fpm -s dir -t rpm \
             -n bigtube -v "$PKGVER" --iteration 1 -a x86_64 \
-            --description "Universal Multimedia Downloader (GTK4/libadwaita + GStreamer)" \
+            --description "Universal Multimedia Downloader (GTK4/libadwaita + libmpv)" \
             --url "https://github.com/eltonfabricio10/bigtube" \
             --license MIT --category Applications/Internet \
             --maintainer "eltonff <eltonfabricio10@gmail.com>" \
             --vendor "eltonff" \
             --provides bigtube --conflicts bigtube \
-            --depends gtk4 --depends libadwaita --depends gstreamer1 \
-            --depends gstreamer1-plugins-base --depends gstreamer1-plugins-good \
-            --depends gstreamer1-plugin-gtk4 \
-            --depends gstreamer1-vaapi \
+            --depends gtk4 --depends libadwaita --depends mpv-libs \
             --rpm-tag "Suggests: aria2" \
             -C "$stage" usr
           ls -l bigtube-*.rpm
@@ -308,12 +301,11 @@ jobs:
     if: ${{ needs.prepare-release.outputs.should_release == 'true' }}
     runs-on: ubuntu-latest
     container:
-      # Build on Debian 13 "trixie" (GTK 4.18, libadwaita 1.6, glibc 2.41). Unlike
-      # Ubuntu 24.04, trixie ships a prebuilt gstreamer1.0-gtk4, so the gtk4 sink
-      # the player needs is just an apt package — no building it from source. The
-      # AppImage bundles GTK4/libadwaita + the GStreamer plugins (incl. that sink),
-      # so it runs on any x86_64 system with glibc >= 2.41 regardless of the
-      # distro's GTK version. (Older systems use the .deb/.rpm/AUR instead.)
+      # Build on Debian 13 "trixie" (GTK 4.18, libadwaita 1.6, glibc 2.41). The
+      # AppImage bundles GTK4/libadwaita + libmpv (linuxdeploy follows the
+      # binary's DT_NEEDED), so it runs on any x86_64 system with glibc >= 2.41
+      # regardless of the distro's GTK version. (Older systems use the
+      # .deb/.rpm/AUR instead.)
       image: debian:trixie
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -326,11 +318,8 @@ jobs:
             ca-certificates curl git build-essential pkg-config gettext \
             file patchelf desktop-file-utils librsvg2-common librsvg2-bin \
             adwaita-icon-theme hicolor-icon-theme gtk-update-icon-cache \
-            libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev \
-            libgtk-4-1 libadwaita-1-0 \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-gtk4 gstreamer1.0-libav
+            libgtk-4-dev libadwaita-1-dev libmpv-dev \
+            libgtk-4-1 libadwaita-1-0 libmpv2
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

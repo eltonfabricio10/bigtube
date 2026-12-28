@@ -5,10 +5,11 @@
 #   bash rust/packaging/stage-tree.sh /tmp/stage
 #   bash rust/packaging/build-appimage.sh /tmp/stage "$VERSION"
 #
-# Bundles GTK4/libadwaita and the GStreamer plugins (including the gtk4 paintable
-# sink the player needs) via linuxdeploy + its gtk/gstreamer plugins, so the
-# AppImage runs on any reasonably current x86_64 glibc system without installing
-# GTK from the distro. yt-dlp/deno are still fetched at runtime into the user's
+# Bundles GTK4/libadwaita via linuxdeploy + its gtk plugin; libmpv (the
+# preview engine, linked directly) and its ffmpeg/libplacebo dependencies
+# are deployed by linuxdeploy following the binary's DT_NEEDED, so the
+# AppImage runs on any reasonably current x86_64 glibc system without
+# installing GTK or mpv from the distro. yt-dlp/deno are still fetched at runtime into the user's
 # data dir, so they are intentionally NOT bundled.
 set -euo pipefail
 
@@ -24,7 +25,7 @@ rm -rf "$appdir"
 mkdir -p "$appdir"
 cp -a "$stage/usr" "$appdir/usr"
 
-# Fetch linuxdeploy and the GTK + GStreamer plugins (cached in $tools).
+# Fetch linuxdeploy and the GTK plugin (cached in $tools).
 fetch() {
   local url="$1" out="$tools/$2"
   [ -f "$out" ] || { echo "downloading $2"; curl -fsSL -o "$out" "$url"; }
@@ -36,7 +37,6 @@ gh="https://github.com/linuxdeploy"
 raw="https://raw.githubusercontent.com/linuxdeploy"
 fetch "$gh/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage" linuxdeploy
 fetch "$raw/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh" linuxdeploy-plugin-gtk.sh
-fetch "$raw/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh" linuxdeploy-plugin-gstreamer.sh
 # The GTK plugin may export X11 explicitly on Wayland, which prevents GTK 4
 # applications from using the native Wayland backend on affected distributions.
 # Remove the forced backend from the downloaded plugin before creating the AppDir.
@@ -57,14 +57,13 @@ export DEPLOY_GTK_VERSION=4
 export NO_STRIP=1
 export OUTPUT="BigTube-${version}-x86_64.AppImage"
 
-# Deploy GTK/GStreamer into the AppDir, but DON'T package yet — we package after
-# the RELR fixup below.
+# Deploy GTK + libmpv into the AppDir, but DON'T package yet — we package
+# after the RELR fixup below.
 "$tools/linuxdeploy" \
   --appdir "$appdir" \
   --desktop-file "$appdir/usr/share/applications/${appid}.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/512x512/apps/bigtube.png" \
-  --plugin gtk \
-  --plugin gstreamer
+  --plugin gtk
 
 # ---------------------------------------------------------------------------
 # Undo patchelf's RELR corruption.
@@ -84,20 +83,36 @@ declare -A SYSLIB
 while IFS= read -r p; do
   b=$(basename "$p"); [ -n "${SYSLIB[$b]:-}" ] || SYSLIB[$b]="$p"
 done < <(find /usr/lib /usr/lib64 /lib /lib64 -xtype f \
-           \( -name '*.so*' -o -name 'gst-plugin-scanner' -o -name 'gst-ptp-helper' \) 2>/dev/null)
+           -name '*.so*' 2>/dev/null)
 restored=0
 while IFS= read -r obj; do
   readelf -d "$obj" 2>/dev/null | grep -q '(RELR)' || continue
   src="${SYSLIB[$(basename "$obj")]:-}"
   [ -n "$src" ] || continue            # no system twin (e.g. our own binary) -> leave it
   cp -f --no-preserve=mode "$(readlink -f "$src")" "$obj" && restored=$((restored+1))
-done < <(find "$appdir/usr/lib" -type f \( -name '*.so*' -o -name 'gst-plugin-scanner' -o -name 'gst-ptp-helper' \))
+done < <(find "$appdir/usr/lib" -type f -name '*.so*')
 echo "  restored $restored objects"
 
-# The LADSPA plugin crashes on load in a bundled context (host LADSPA deps) and
-# BigTube never uses audio-effect plugins, so drop it — keeps the registry scan
-# clean instead of relying on the scanner to blacklist it.
-find "$appdir/usr/lib" -name 'libgstladspa.so' -delete 2>/dev/null || true
+# Bundle libmpv and its media dependencies explicitly. linuxdeploy follows
+# DT_NEEDED, but its excludelist may skip ffmpeg-family libraries, and a
+# missing libmpv.so.2 would keep the AppImage from starting at all (the
+# binary links it directly). Copy what is absent; never overwrite a lib
+# linuxdeploy already deployed.
+for lib in libmpv.so.2 libavcodec.so.* libavformat.so.* libavutil.so.* \
+           libavfilter.so.* libswscale.so.* libswresample.so.* \
+           libplacebo.so.* libass.so.* libuchardet.so.* libbluray.so.* \
+           libdvdnav.so.* libdvdread.so.* libvulkan.so.1; do
+  ls "$appdir"/usr/lib/$lib >/dev/null 2>&1 && continue
+  src=$(find /usr/lib /usr/lib64 /lib /lib64 -name "$lib" -print -quit 2>/dev/null)
+  if [ -n "$src" ]; then
+    cp -f --no-preserve=mode "$(readlink -f "$src")" "$appdir/usr/lib/$(basename "$src")"
+    echo "bundled $(basename "$src") from $src"
+  fi
+done
+if ! ls "$appdir"/usr/lib/libmpv.so.2 >/dev/null 2>&1; then
+  echo "ERROR: libmpv.so.2 not bundled; AppImage would not start" >&2
+  exit 1
+fi
 
 # Bundle libwayland-client from the build system. linuxdeploy excludes it
 # (it is on the AppImage excludelist as a host library), but the bundled
@@ -170,18 +185,9 @@ done
 command -v gtk-update-icon-cache >/dev/null 2>&1 \
   && gtk-update-icon-cache -qtf "$appdir/usr/share/icons/Adwaita" 2>/dev/null || true
 
-# Runtime env so the pristine (rpath-less) libs resolve, and so GStreamer finds
-# its out-of-process scanner (which sandboxes any crashy plugin instead of
-# taking the app down). linuxdeploy's own gstreamer hook points the scanner at
-# the wrong subdir, so we compute the real paths from the AppDir here.
-scanner_rel=$(cd "$appdir" && find usr/lib -type f -name gst-plugin-scanner | head -1)
-plugin_rel=$(cd "$appdir" && dirname "$(find usr/lib -type f -name 'libgstcoreelements.so' | head -1)")
+# Runtime env so the pristine (rpath-less) libs resolve.
 cat > "$appdir/apprun-hooks/zz-bigtube-fixup.sh" <<EOF
 export LD_LIBRARY_PATH="\$APPDIR/usr/lib:\$APPDIR/usr/lib/x86_64-linux-gnu\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-export GST_PLUGIN_SCANNER="\$APPDIR/${scanner_rel}"
-export GST_PLUGIN_SCANNER_1_0="\$APPDIR/${scanner_rel}"
-export GST_PLUGIN_SYSTEM_PATH_1_0="\$APPDIR/${plugin_rel}"
-export GST_PLUGIN_PATH_1_0="\$APPDIR/${plugin_rel}"
 # BigTube is a libadwaita app. linuxdeploy's gtk hook forces GTK_THEME=Adwaita:<variant>,
 # which layers the legacy GTK Adwaita CSS on top of libadwaita's own stylesheet and
 # renders broken/ugly. Unset it so libadwaita styles natively (it still picks up

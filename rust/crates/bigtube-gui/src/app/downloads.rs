@@ -1392,7 +1392,7 @@ pub(crate) fn card_of(child: &gtk::Widget) -> Option<gtk::Box> {
 pub(crate) fn play_download_at(state: &Rc<AppState>, clicked: &gtk::Box) {
     let Some(player) = state.player.borrow().clone() else {
         state.toast(&tr(
-            "Playback unavailable — install the GStreamer gtk4 plugin",
+            "Playback unavailable — install libmpv (the mpv package)",
         ));
         return;
     };

@@ -10,7 +10,7 @@
 
 > **The Multimedia Downloader for Linux**
 
-**BigTube** is a modern, fast, and elegant desktop application built in **Rust** with **GTK4**, **Libadwaita**, and **GStreamer**. Designed for those who accept nothing less than perfection when downloading content from the internet, BigTube turns the complexity of `yt-dlp` into an intuitive and powerful tool — a fast, native binary.
+**BigTube** is a modern, fast, and elegant desktop application built in **Rust** with **GTK4**, **Libadwaita**, and **libmpv**. Designed for those who accept nothing less than perfection when downloading content from the internet, BigTube turns the complexity of `yt-dlp` into an intuitive and powerful tool — a fast, native binary.
 
 ---
 
@@ -68,7 +68,7 @@
 - Safe writes: conversions go to a hidden temp file and only take the final name when they finish — a crash or cancel never leaves a half-written "result", and converting a file to its own format asks **Overwrite / Keep Both** (the original is only replaced after a successful conversion)
 
 ### 📺 Built-in Player
-- **GStreamer** playback engine (native, integrated with GTK4)
+- **libmpv** playback engine (the mpv core, integrated with GTK4)
 - Lightweight 360p video preview before downloading — grab full quality with **Download**
 - Playlist navigation (Prev / Play-Pause / **Stop** / Next), seek bar, and a volume slider that drives the app's own stream in the system mixer (PulseAudio/PipeWire) — the **volume level is remembered** between sessions
 - The speaker button opens a popover with the **mute** toggle next to the slider (one icon in the bar, no duplicate speakers), and its glyph tracks the current level
@@ -108,7 +108,7 @@
 |------------|------|
 | **Rust 2021** | Application core (native binary) |
 | **GTK4 + Libadwaita** | Native GNOME interface |
-| **GStreamer** | Playback engine |
+| **libmpv** | Playback engine |
 | **yt-dlp** | Download engine |
 | **FFmpeg** | Media conversion |
 | **Cargo** | Build and dependency management |
@@ -147,7 +147,7 @@ Download `BigTube-*-x86_64.AppImage` from the [latest release](https://github.co
 chmod +x BigTube-*-x86_64.AppImage
 ./BigTube-*-x86_64.AppImage
 ```
-> Bundles GTK4/libadwaita and the GStreamer plugins (including the player's gtk4 sink), so it runs on any x86_64 system regardless of the distro's GTK version. `ffmpeg` and `yt-dlp` are still used at runtime if present; the app fetches `yt-dlp` into its own data dir on first run.
+> Bundles GTK4/libadwaita and the libmpv playback engine, so it runs on any x86_64 system regardless of the distro's GTK version. `ffmpeg` and `yt-dlp` are still used at runtime if present; the app fetches `yt-dlp` into its own data dir on first run.
 >
 > **Note:** the AppImage needs **glibc ≥ 2.41** (Debian 13+, Ubuntu 25.10+, Fedora 42+, or a rolling distro like Arch/openSUSE Tumbleweed). On older systems use the `.deb`/`.rpm`/AUR packages instead.
 
@@ -401,36 +401,29 @@ Runtime (required to run the binary):
 
 ```bash
 # Arch Linux
-sudo pacman -S gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good \
-               gst-plugins-bad gst-plugin-gtk4 gst-plugin-va yt-dlp
+sudo pacman -S gtk4 libadwaita mpv yt-dlp
 # optional: ffmpeg (audio extraction and media conversion),
 #           aria2 (faster multi-connection downloads)
 sudo pacman -S ffmpeg aria2
 
 # Ubuntu/Debian (22.04+)
-sudo apt install libgtk-4-1 libadwaita-1-0 \
-                 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-                 gstreamer1.0-plugins-bad gstreamer1.0-gtk4 \
-                 gstreamer1.0-vaapi va-driver-all yt-dlp ffmpeg aria2
+sudo apt install libgtk-4-1 libadwaita-1-0 libmpv2 yt-dlp ffmpeg aria2
 
 # Fedora
-sudo dnf install gtk4 libadwaita gstreamer1-plugins-base \
-                 gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-                 gstreamer1-vaapi yt-dlp ffmpeg aria2
+sudo dnf install gtk4 libadwaita mpv-libs yt-dlp ffmpeg aria2
 ```
 
 > The in-app player is a lightweight **360p preview** (a rock-solid progressive
 > stream) to check a clip before downloading — for full quality (up to 4K), use
 > **Download**, which fetches and merges the high-resolution streams into a clean
-> file. **Hardware video decoding** (`gst-plugin-va` / `gstreamer1.0-vaapi` + a
-> VA-API driver such as `intel-media-driver`) keeps playback light on the CPU;
-> the distro packages above pull it in automatically.
+> file. Playback runs on the **libmpv** engine (the mpv core), so seeking and
+> track switching behave like a real player.
 
 To **build from source**, add the Rust toolchain and development headers:
 
 ```bash
 # Arch Linux
-sudo pacman -S rustup gtk4 libadwaita gstreamer base-devel
+sudo pacman -S rustup gtk4 libadwaita mpv base-devel
 rustup default stable
 ```
 

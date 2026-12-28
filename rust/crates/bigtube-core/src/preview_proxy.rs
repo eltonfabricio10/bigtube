@@ -212,6 +212,14 @@ pub fn proxy_googlevideo(source: &StreamSource) -> Option<PreviewProxy> {
     start_proxy(source)
 }
 
+/// Proxy any HTTP source, googlevideo or not. Diagnostic/test hook: the
+/// player harness points this at a local server that refuses open-ended
+/// ranges the way googlevideo does, proving mpv-through-proxy plays
+/// where mpv direct gets 403.
+pub fn proxy_any(source: &StreamSource) -> Option<PreviewProxy> {
+    start_proxy(source)
+}
+
 /// Start the proxy and its sequential downloader for `source`.
 fn start_proxy(source: &StreamSource) -> Option<PreviewProxy> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;

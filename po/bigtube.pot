@@ -1289,7 +1289,7 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
+msgid "Playback unavailable — install libmpv (the mpv package)"
 msgstr ""
 
 msgid "Conversion failed"

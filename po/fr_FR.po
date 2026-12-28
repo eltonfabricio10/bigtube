@@ -1286,8 +1286,8 @@ msgstr "Retire automatiquement un élément de la liste lorsqu’il est annulé"
 msgid "Automatic"
 msgstr "Automatique"
 
-msgid "Playback unavailable — install the GStreamer gtk4 plugin"
-msgstr "Lecture indisponible — installez le greffon gtk4 de GStreamer"
+msgid "Playback unavailable — install libmpv (the mpv package)"
+msgstr "Lecture indisponible — installez le libmpv (mpv)"
 
 msgid "Conversion failed"
 msgstr "Échec de la conversion"

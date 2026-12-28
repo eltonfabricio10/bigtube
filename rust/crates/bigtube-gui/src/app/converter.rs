@@ -1245,7 +1245,7 @@ fn run_conversion(job: PendingConv, state: Rc<AppState>) {
 fn play_converter_at(state: &Rc<AppState>, clicked: &str) {
     let Some(player) = state.player.borrow().clone() else {
         state.toast(&tr(
-            "Playback unavailable — install the GStreamer gtk4 plugin",
+            "Playback unavailable — install libmpv (the mpv package)",
         ));
         return;
     };
