@@ -475,6 +475,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(not(debug_assertions))]
-pub(super) fn maybe_run_self_test(_player: &Rc<Player>) {}

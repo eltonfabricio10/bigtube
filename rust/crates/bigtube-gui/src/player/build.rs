@@ -15,6 +15,7 @@ use bigtube_core::player::StreamError;
 use serde_json::json;
 
 #[cfg(debug_assertions)]
+#[cfg(debug_assertions)]
 use super::harness::maybe_run_self_test;
 use super::helpers::{
     add_controls_motion_controller, add_pip_drag_controller, persist_setting, pip_resize_cursor,
@@ -896,6 +897,7 @@ pub fn build(
 
     // Start idle: nothing playing, all controls disabled.
     player.set_controls_enabled(false);
+    #[cfg(debug_assertions)]
     #[cfg(debug_assertions)]
     maybe_run_self_test(&player);
 
