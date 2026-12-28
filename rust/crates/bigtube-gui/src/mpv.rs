@@ -172,6 +172,18 @@ impl Mpv {
     /// libmpv video output (rendered by us into a GtkGLArea), no OSC,
     /// no key bindings, no yt-dlp of its own (URLs arrive resolved).
     pub fn new() -> Result<Self, String> {
+        // libmpv refuses a non-C LC_NUMERIC (mpv_create returns NULL);
+        // GTK sets the locale from the environment at startup.
+        unsafe {
+            extern "C" {
+                fn setlocale(
+                    category: i32,
+                    locale: *const std::ffi::c_char,
+                ) -> *mut std::ffi::c_char;
+            }
+            const LC_NUMERIC: i32 = 1;
+            setlocale(LC_NUMERIC, c"C".as_ptr());
+        }
         let handle = unsafe { mpv_create() };
         if handle.is_null() {
             return Err("mpv_create failed".into());
