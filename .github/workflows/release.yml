@@ -272,9 +272,8 @@ jobs:
           stage="$GITHUB_WORKSPACE/stage"
           bash rust/packaging/stage-tree.sh "$stage"
 
-          # mpv-libs and ffmpeg live in RPM Fusion (not Fedora's default
-          # repos); mpv-libs is hard-required (the binary links libmpv),
-          # ffmpeg stays documented to keep the package installable.
+          # libmpv is required at runtime. Recommend the executable by path
+          # so either Fedora's ffmpeg-free or RPM Fusion's ffmpeg can satisfy it.
           fpm -s dir -t rpm \
             -n bigtube -v "$PKGVER" --iteration 1 -a x86_64 \
             --description "Universal Multimedia Downloader (GTK4/libadwaita + libmpv)" \
@@ -284,6 +283,7 @@ jobs:
             --vendor "eltonff" \
             --provides bigtube --conflicts bigtube \
             --depends gtk4 --depends libadwaita --depends mpv-libs \
+            --rpm-tag "Recommends: /usr/bin/ffmpeg" \
             --rpm-tag "Suggests: aria2" \
             -C "$stage" usr
           ls -l bigtube-*.rpm

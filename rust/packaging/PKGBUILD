@@ -13,9 +13,8 @@ url="https://github.com/eltonfabricio10/bigtube"
 license=('MIT')
 # No yt-dlp dependency: the app downloads and updates its own copy in
 # ~/.local/share/bigtube/bin, which stays newer than the distro's.
-depends=('gtk4' 'libadwaita' 'mpv')
-optdepends=('ffmpeg: audio extraction and media conversion'
-            'aria2: faster multi-connection downloads'
+depends=('gtk4' 'libadwaita' 'mpv' 'ffmpeg')
+optdepends=('aria2: faster multi-connection downloads'
             'intel-media-driver: hardware video decode on Intel Gen9+ GPUs'
             'libva-intel-driver: hardware video decode on older Intel GPUs'
             'libva-mesa-driver: hardware video decode on AMD/other GPUs')
