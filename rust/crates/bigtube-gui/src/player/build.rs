@@ -527,6 +527,7 @@ pub fn build(
         load_started: Cell::new(None),
         selection_started: Cell::new(None),
         playback_started: Cell::new(false),
+        empty_stream_retry: Cell::new(false),
         next_refresh_attempted: Cell::new(false),
         file_loaded: Cell::new(false),
         now_playing: NowPlaying::new(),

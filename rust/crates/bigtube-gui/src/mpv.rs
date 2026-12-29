@@ -79,6 +79,7 @@ pub const END_FILE_EOF: i32 = 0;
 pub const END_FILE_STOP: i32 = 2;
 pub const END_FILE_QUIT: i32 = 3;
 pub const END_FILE_ERROR: i32 = 4;
+pub const ERROR_NOTHING_TO_PLAY: i32 = -16;
 pub const END_FILE_REDIRECT: i32 = 5;
 
 const FORMAT_NONE: c_int = 0;

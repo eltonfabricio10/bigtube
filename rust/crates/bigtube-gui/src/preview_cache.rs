@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const FORMAT: &str = "bv[height=360]+ba/b[height=360]/bv[height<360]+ba/b[height<360]";
+pub const MUXED_FORMAT: &str = "b[height=360]/b[height<360]";
 const TTL: Duration = Duration::from_secs(90);
 
 pub struct PreviewCache {
@@ -87,6 +88,18 @@ impl PreviewCache {
 
     pub fn wrapper(&self) -> PathBuf {
         self.dir.path().join("yt-dlp-preview")
+    }
+
+    pub fn invalidate(&self, url: &str) {
+        let path = self
+            .dir
+            .path()
+            .join(format!("{}.json", key(&stream_arguments(url))));
+        if let Err(error) = std::fs::remove_file(path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                tracing::warn!("could not invalidate preview cache: {error}");
+            }
+        }
     }
 
     pub fn cleanup(&self) {
@@ -297,6 +310,24 @@ pub fn run_wrapper() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidating_removes_only_the_requested_preview() {
+        let cache = PreviewCache::new("/unused/yt-dlp").unwrap();
+        let first = "https://example.test/first";
+        let second = "https://example.test/second";
+        let path = |url| {
+            cache
+                .dir
+                .path()
+                .join(format!("{}.json", key(&stream_arguments(url))))
+        };
+        std::fs::write(path(first), b"{}").unwrap();
+        std::fs::write(path(second), b"{}").unwrap();
+        cache.invalidate(first);
+        assert!(!path(first).exists());
+        assert!(path(second).exists());
+    }
 
     #[test]
     fn cleanup_removes_session_directory_even_with_shared_references() {

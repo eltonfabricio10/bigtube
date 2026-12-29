@@ -189,6 +189,7 @@ pub struct Player {
     load_started: Cell<Option<Instant>>,
     selection_started: Cell<Option<Instant>>,
     playback_started: Cell<bool>,
+    empty_stream_retry: Cell<bool>,
     next_refresh_attempted: Cell<bool>,
     pub(super) file_loaded: Cell<bool>,
     // Observable "current track" handle that result rows watch to highlight the
@@ -364,6 +365,9 @@ impl Player {
     }
 
     pub(super) fn play_index(self: &Rc<Self>, i: usize) {
+        self.empty_stream_retry.set(false);
+        self.mpv
+            .set_property("ytdl-format", crate::preview_cache::FORMAT);
         let item = {
             let q = self.queue.borrow();
             match q.get(i) {
@@ -532,6 +536,31 @@ impl Player {
                         }
                         if !self.stream_active.replace(false) {
                             continue;
+                        }
+                        if error == mpv::ERROR_NOTHING_TO_PLAY
+                            && !self.playback_started.get()
+                            && !self.empty_stream_retry.get()
+                        {
+                            let item = self.queue.borrow().get(self.index.get()).cloned();
+                            if let Some(item) = item.filter(|item| !item.is_local) {
+                                self.empty_stream_retry.set(true);
+                                if let Some(cache) = &self.preview_cache {
+                                    cache.invalidate(&normalize_music_url(&item.url));
+                                }
+                                // Prefer a single muxed stream on retry. This
+                                // avoids the separate-track EDL path that failed.
+                                let format = if item.is_video {
+                                    crate::preview_cache::MUXED_FORMAT
+                                } else {
+                                    "ba/b[height<=360]"
+                                };
+                                self.mpv.set_property("ytdl-format", format);
+                                tracing::warn!(
+                                    "empty remote stream; retrying with a single stream"
+                                );
+                                self.start_stream_attempt(&item.url, None, true);
+                                continue;
+                            }
                         }
                         tracing::error!("mpv stream error: {}", mpv::error_string(error));
                         (self.on_stream_error)(StreamError::ExtractionFailed(mpv::error_string(
