@@ -8,6 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -46,6 +47,55 @@ const DL_MARK: &str = "@BTDL@";
 // `_downloaded_bytes_str`, so we format bytes ourselves — plus the ready-made
 // percent/speed/eta strings.
 const DL_PROGRESS_TEMPLATE: &str = "download:@BTDL@%(progress._percent_str)s|||%(progress.downloaded_bytes)s|||%(progress.total_bytes)s|||%(progress.total_bytes_estimate)s|||%(progress._speed_str)s|||%(progress._eta_str)s";
+
+/// Resolve ffmpeg using the same PATH that will be passed to yt-dlp.
+fn ffmpeg_in_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    std::env::split_paths(path).find_map(|dir| {
+        let candidate = dir.join(name);
+        let metadata = std::fs::metadata(&candidate).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return None;
+            }
+        }
+        if candidate.is_absolute() {
+            Some(candidate)
+        } else {
+            Some(std::env::current_dir().ok()?.join(candidate))
+        }
+    })
+}
+
+fn add_ffmpeg_location(args: &mut Vec<String>, ffmpeg: &Path) {
+    // The URL is the last argument. Keep options before it.
+    let index = args.len().saturating_sub(1);
+    args.splice(
+        index..index,
+        [
+            "--ffmpeg-location".to_string(),
+            ffmpeg.to_string_lossy().into_owned(),
+        ],
+    );
+}
+
+fn requires_ffmpeg(params: &DownloadParams) -> bool {
+    params.format_id.contains('+')
+        || params
+            .format_id
+            .split_whitespace()
+            .any(|arg| arg == "--extract-audio")
+        || (is_audio_ext(&params.ext) && params.format_id.contains("audio"))
+}
 
 /// Human-readable byte size, e.g. `12.3 MiB`.
 fn human_bytes(n: f64) -> String {
@@ -541,7 +591,20 @@ pub fn build_download_args(
         "--newline".to_string(),
         "--no-playlist".to_string(),
         "--ignore-config".to_string(),
-        "--ignore-errors".to_string(),
+        // A failed transfer or postprocessor must not be reported as success.
+        "--continue".to_string(),
+        "--retries".to_string(),
+        "15".to_string(),
+        "--fragment-retries".to_string(),
+        "20".to_string(),
+        "--file-access-retries".to_string(),
+        "5".to_string(),
+        "--retry-sleep".to_string(),
+        "http:exp=1:20".to_string(),
+        "--retry-sleep".to_string(),
+        "fragment:exp=1:20".to_string(),
+        // Never silently produce a file with missing DASH/HLS fragments.
+        "--abort-on-unavailable-fragments".to_string(),
         "--concurrent-fragments".to_string(),
         fragments.to_string(),
         // Download progress: emit structured fields (percent/downloaded/total/
@@ -567,7 +630,7 @@ pub fn build_download_args(
         cmd.push("--downloader".into());
         cmd.push("aria2c".into());
         cmd.push("--downloader-args".into());
-        cmd.push("aria2c:-x16 -s16 -k1M --summary-interval=1".into());
+        cmd.push("aria2c:-x8 -s8 -k1M --summary-interval=1 --max-tries=10 --retry-wait=2 --connect-timeout=15 --timeout=30".into());
     }
 
     // No forced `player_client`: download uses yt-dlp's default client, the same
@@ -1486,8 +1549,16 @@ impl VideoDownloader {
 
         progress(Progress::status(StatusCode::Starting));
 
-        let has_ffmpeg = which("ffmpeg").is_some();
+        let ffmpeg = self
+            .env
+            .get("PATH")
+            .and_then(|path| ffmpeg_in_path(path.as_ref()));
+        let has_ffmpeg = ffmpeg.is_some();
         let has_aria2c = which("aria2c").is_some();
+        if !has_ffmpeg && requires_ffmpeg(&params) {
+            progress(Progress::status(StatusCode::FfmpegError));
+            return false;
+        }
         {
             let cfg = config::global().read().unwrap_or_else(|e| e.into_inner());
             if cfg.get_bool("add_metadata") && !has_ffmpeg {
@@ -1499,10 +1570,13 @@ impl VideoDownloader {
             }
         }
 
-        let args = {
+        let mut args = {
             let cfg = config::global().read().unwrap_or_else(|e| e.into_inner());
             build_download_args(&cfg, &params, &download_dir, has_ffmpeg, has_aria2c)
         };
+        if let Some(path) = ffmpeg.as_deref() {
+            add_ffmpeg_location(&mut args, path);
+        }
         tracing::info!("Command: {} {:?}", self.binary_path, redact_command(&args));
 
         let _active_output =
@@ -1797,6 +1871,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
+    #[test]
+    fn ffmpeg_is_resolved_from_child_path_and_must_be_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("ffmpeg");
+        std::fs::write(&binary, b"test").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(ffmpeg_in_path(dir.path().as_os_str()).is_none());
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(ffmpeg_in_path(dir.path().as_os_str()), Some(binary.clone()));
+        let mut args = vec!["-f".into(), "best".into(), "https://example.test".into()];
+        add_ffmpeg_location(&mut args, &binary);
+        assert_eq!(args[2], "--ffmpeg-location");
+        assert_eq!(args[3], binary.to_string_lossy());
+        assert_eq!(args[4], "https://example.test");
+    }
+
+    #[test]
+    fn merge_and_audio_conversion_require_ffmpeg() {
+        let mut params = DownloadParams {
+            url: "https://example.test".into(),
+            format_id: "137+140/best".into(),
+            title: "test".into(),
+            ext: "mp4".into(),
+            force_overwrite: false,
+            estimated_size_mb: None,
+            download_dir: None,
+            subfolder: None,
+            subtitles: None,
+        };
+        assert!(requires_ffmpeg(&params));
+        params.format_id = "18".into();
+        assert!(!requires_ffmpeg(&params));
+        params.format_id = "bestaudio/best".into();
+        params.ext = "mp3".into();
+        assert!(requires_ffmpeg(&params));
+    }
+
     fn cfg() -> (tempfile::TempDir, ConfigManager) {
         let dir = tempfile::tempdir().unwrap();
         let mut c = ConfigManager::new(dir.path().join("config"), dir.path().join("data"));
@@ -1933,6 +2046,10 @@ mod tests {
         let f_idx = args.iter().position(|a| a == "-f").unwrap();
         assert_eq!(args[f_idx + 1], "137+bestaudio/best");
         assert!(args.contains(&"--merge-output-format".to_string()));
+        assert!(args.contains(&"--continue".to_string()));
+        assert!(args.contains(&"--abort-on-unavailable-fragments".to_string()));
+        assert!(args.contains(&"--fragment-retries".to_string()));
+        assert!(!args.contains(&"--ignore-errors".to_string()));
         assert!(args.iter().any(|a| a == "/tmp/dl/My Video.mp4"));
         // No forced player_client: download uses the same default client as
         // metadata listing, so picked ids resolve and bot-block is minimized.
