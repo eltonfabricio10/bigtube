@@ -254,6 +254,7 @@ pub fn show(
         let on_download_row = on_download_row.clone();
         let on_copy = on_copy.clone();
         let now_playing = now_playing.clone();
+        let player = Rc::downgrade(&player);
         list.bind_model(Some(&filter_model), move |obj| {
             let video = obj.downcast_ref::<VideoObject>().unwrap();
             let row = SearchResultRow::new();
@@ -266,6 +267,12 @@ pub fn show(
             let (fav_toggle, fav_query) = crate::app::favorites::make_handlers();
             row.set_favorite_handlers(fav_toggle, fav_query, crate::app::favorites::watch());
             row.set_now_playing(now_playing.clone());
+            let player = player.clone();
+            row.set_preview_prefetch(move |url| {
+                if let Some(player) = player.upgrade() {
+                    player.prefetch_preview(url);
+                }
+            });
             row.set_item(video);
             row.upcast::<gtk::Widget>()
         });
@@ -450,6 +457,9 @@ pub fn show(
         if store.n_items() > 0 {
             stack.set_visible_child_name("results");
             filter_ctrl.set_sensitive(true);
+            if let Some(first) = store.item(0).and_then(|o| o.downcast::<VideoObject>().ok()) {
+                player.prefetch_preview(&first.url());
+            }
         }
     }
 
@@ -465,6 +475,7 @@ pub fn show(
     });
 
     let select_mode_refresh = select_mode.clone();
+    let preview_player = player.clone();
     glib::spawn_future_local(async move {
         match rx.recv().await {
             Ok(Ok(list)) => {
@@ -477,6 +488,13 @@ pub fn show(
                     stack.set_visible_child_name("empty");
                 } else {
                     stack.set_visible_child_name("results");
+                    if !select_mode_refresh.get() {
+                        if let Some(first) =
+                            store.item(0).and_then(|o| o.downcast::<VideoObject>().ok())
+                        {
+                            preview_player.prefetch_preview(&first.url());
+                        }
+                    }
                 }
                 filter_ctrl.set_sensitive(store.n_items() > 0);
                 cache_put(&url_cache, &list);

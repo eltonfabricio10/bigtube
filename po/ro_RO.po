@@ -1573,3 +1573,7 @@ msgstr "Nu s-a putut salva configurația actualizată. Setările învechite ar p
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Formatul solicitat nu este disponibil!"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Volum (până la 150%)"

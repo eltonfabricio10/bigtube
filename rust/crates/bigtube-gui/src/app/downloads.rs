@@ -15,6 +15,7 @@ use gtk::glib;
 use bigtube_core::config;
 use bigtube_core::download_manager::{self, OnStartFn};
 use bigtube_core::downloader::{DownloadFailure, DownloadParams, VideoDownloader};
+use bigtube_core::enums::VideoQuality;
 use bigtube_core::progress::{Progress, ProgressFn, StatusCode};
 
 use super::converter::{add_converter_file, is_audio_input};
@@ -255,6 +256,15 @@ pub(crate) fn on_download_clicked(state: &Rc<AppState>, item: &VideoObject) {
     let thumb = item.thumbnail();
     let uploader = item.uploader();
     let audio_only = !item.is_video();
+    if let Some(quality) = preferred_quality() {
+        let quality = quality_for_item(quality, audio_only);
+        let req = MediaMeta::from_item(item).with_format(
+            quality.as_value().to_string(),
+            quality_ext(quality).to_string(),
+        );
+        enqueue_download_checked(state, &req);
+        return;
+    }
     // "Processing…" feedback while formats are fetched. From the main window it's
     // the centered busy-card overlay; from a secondary window (the playlist/album/
     // artist dialog) that overlay would hide behind the format dialog, so show a
@@ -408,6 +418,57 @@ fn quality_ext(q: bigtube_core::enums::VideoQuality) -> &'static str {
     }
 }
 
+fn preferred_quality() -> Option<VideoQuality> {
+    let value = config::global()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_string("default_quality");
+    fixed_quality(&value)
+}
+
+fn fixed_quality(value: &str) -> Option<VideoQuality> {
+    VideoQuality::from_value(value).filter(|q| *q != VideoQuality::Ask)
+}
+
+fn quality_for_item(quality: VideoQuality, audio_only: bool) -> VideoQuality {
+    if audio_only && !is_audio_quality(quality) {
+        VideoQuality::AudioM4a
+    } else {
+        quality
+    }
+}
+
+#[cfg(test)]
+mod preferred_quality_tests {
+    use super::*;
+
+    #[test]
+    fn ask_and_invalid_values_keep_the_dialog() {
+        assert_eq!(fixed_quality("ask"), None);
+        assert_eq!(fixed_quality("invalid"), None);
+    }
+
+    #[test]
+    fn fixed_quality_uses_the_saved_selector() {
+        let quality = fixed_quality(VideoQuality::P720.as_value()).unwrap();
+        assert_eq!(quality, VideoQuality::P720);
+        assert_eq!(quality_ext(quality), "mp4");
+        assert_eq!(quality_for_item(quality, false), quality);
+    }
+
+    #[test]
+    fn audio_only_items_use_an_audio_format() {
+        assert_eq!(
+            quality_for_item(VideoQuality::P720, true),
+            VideoQuality::AudioM4a
+        );
+        assert_eq!(
+            quality_for_item(VideoQuality::AudioOpus, true),
+            VideoQuality::AudioOpus
+        );
+    }
+}
+
 /// Batch-download every item with a SINGLE quality dialog (instead of one
 /// per-item format dialog). The chosen quality's yt-dlp selector is applied to
 /// all items.
@@ -434,14 +495,14 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
 
     let st = state.clone();
     let win = window.clone();
-    show_quality_dialog(&window, move |q| {
-        let sel = q.as_value().to_string();
-        let ext = quality_ext(q);
-
+    let on_quality = move |q| {
         // How many of the batch would overwrite an existing file?
         let collisions = items
             .iter()
             .filter(|o| {
+                let quality = quality_for_item(q, !o.is_video());
+                let sel = quality.as_value();
+                let ext = quality_ext(quality);
                 std::path::Path::new(&output_path(&o.title(), &sel, ext, subfolder.as_deref()))
                     .exists()
             })
@@ -453,13 +514,15 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
             let st = st.clone();
             let items = items.clone();
             let subfolder = subfolder.clone();
-            let sel = sel.clone();
             Rc::new(move |overwrite: bool| {
                 // Paths already claimed: in-flight downloads plus earlier picks
                 // of this very batch (a playlist can contain the same video
                 // twice — without this both would write the same file).
                 let mut taken = active_output_paths(&st);
                 for o in &items {
+                    let quality = quality_for_item(q, !o.is_video());
+                    let sel = quality.as_value();
+                    let ext = quality_ext(quality);
                     let natural = output_path(&o.title(), &sel, ext, subfolder.as_deref());
                     let collides =
                         std::path::Path::new(&natural).exists() || taken.contains(&natural);
@@ -477,7 +540,7 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
                         title,
                         thumbnail: o.thumbnail(),
                         uploader: o.uploader(),
-                        format_id: sel.clone(),
+                        format_id: sel.to_string(),
                         ext: ext.to_string(),
                         subtitles: None,
                     };
@@ -521,7 +584,12 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
             dlg.close();
         });
         dialog.present();
-    });
+    };
+    if let Some(quality) = preferred_quality() {
+        on_quality(quality);
+    } else {
+        show_quality_dialog(&window, on_quality);
+    }
 }
 
 /// Like [`download_all`] but routes the batch through the schedule dialog: ONE
@@ -546,9 +614,7 @@ pub(crate) fn schedule_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
     };
 
     let st = state.clone();
-    show_quality_dialog(&window, move |q| {
-        let sel = q.as_value().to_string();
-        let ext = quality_ext(q);
+    let on_quality = move |q| {
         let Some(win) = dialog_parent(&st) else {
             return;
         };
@@ -562,7 +628,11 @@ pub(crate) fn schedule_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
             "once",
             Rc::new(move |ts: f64, recurrence: String| {
                 for o in &items2 {
-                    let req = MediaMeta::from_item(o).with_format(sel.clone(), ext.to_string());
+                    let quality = quality_for_item(q, !o.is_video());
+                    let req = MediaMeta::from_item(o).with_format(
+                        quality.as_value().to_string(),
+                        quality_ext(quality).to_string(),
+                    );
                     enqueue_common(
                         &st2,
                         &req,
@@ -576,7 +646,12 @@ pub(crate) fn schedule_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
                 st2.toast(&tr("Scheduled!"));
             }),
         );
-    });
+    };
+    if let Some(quality) = preferred_quality() {
+        on_quality(quality);
+    } else {
+        show_quality_dialog(&window, on_quality);
+    }
 }
 
 /// True for the audio-only batch qualities (MP3 / M4A).

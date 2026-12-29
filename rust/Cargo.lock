@@ -132,6 +132,7 @@ dependencies = [
  "libadwaita",
  "qrcode",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "ureq",

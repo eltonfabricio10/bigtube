@@ -57,59 +57,32 @@ pub(super) fn persist_setting(key: &str, value: serde_json::Value) {
     }
 }
 
-/// Speaker glyph for a volume level (and mute state).
-pub(super) fn volume_icon(value: f64, muted: bool) -> &'static str {
-    if muted || value <= 0.001 {
-        "bigtube-audio-volume-muted-symbolic"
-    } else if value < 0.34 {
-        "bigtube-audio-volume-low-symbolic"
-    } else if value < 0.67 {
-        "bigtube-audio-volume-medium-symbolic"
-    } else {
-        "bigtube-audio-volume-high-symbolic"
-    }
-}
+pub(super) const VOLUME_ICONS: &[&str] = &[
+    "audio-volume-muted-symbolic",
+    "audio-volume-low-symbolic",
+    "audio-volume-medium-symbolic",
+    "audio-volume-high-symbolic",
+];
 
-/// One volume control: a single speaker button whose icon tracks the level and
-/// mute state, opening a popover that holds the mute toggle next to the slider.
-/// Mute lives *inside* the popover on purpose — as its own bar button it sat
-/// beside the volume button as a second, near-identical speaker icon.
-/// Returns the button plus its slider and mute toggle so the caller can mirror
-/// the bottom bar's control and the video overlay's.
-pub(super) fn volume_control() -> (gtk::MenuButton, gtk::Scale, gtk::ToggleButton) {
-    let btn = gtk::MenuButton::new();
-    btn.set_icon_name(volume_icon(1.0, false));
-    btn.add_css_class("flat");
+/// GTK's native scale button supplies the volume popup and keyboard controls.
+pub(super) fn volume_control() -> (gtk::ScaleButton, gtk::ToggleButton) {
+    let btn = gtk::ScaleButton::new(0.0, 1.5, 0.1, VOLUME_ICONS);
+    // The +/- buttons use the adjustment's page increment.
+    let adjustment = btn.adjustment();
+    adjustment.set_step_increment(0.1);
+    adjustment.set_page_increment(0.1);
     btn.set_valign(gtk::Align::Center);
     btn.set_tooltip_text(Some(&tr("Volume")));
     crate::app::a11y_label(&btn, &tr("Volume"));
 
     let mute = gtk::ToggleButton::new();
-    mute.set_icon_name("bigtube-audio-volume-muted-symbolic");
+    mute.set_icon_name("audio-volume-muted-symbolic");
     mute.add_css_class("flat");
     mute.set_focus_on_click(false);
     mute.set_valign(gtk::Align::Center);
     mute.set_tooltip_text(Some(&tr("Mute")));
     crate::app::a11y_label(&mute, &tr("Mute"));
-
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.02);
-    scale.set_draw_value(false);
-    scale.set_width_request(150);
-    scale.set_hexpand(true);
-    scale.set_valign(gtk::Align::Center);
-
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    row.set_margin_top(6);
-    row.set_margin_bottom(6);
-    row.set_margin_start(6);
-    row.set_margin_end(6);
-    row.append(&mute);
-    row.append(&scale);
-
-    let popover = gtk::Popover::new();
-    popover.set_child(Some(&row));
-    btn.set_popover(Some(&popover));
-    (btn, scale, mute)
+    (btn, mute)
 }
 
 pub(super) fn add_controls_motion_controller<W: IsA<gtk::Widget>>(window: &W, player: &Rc<Player>) {

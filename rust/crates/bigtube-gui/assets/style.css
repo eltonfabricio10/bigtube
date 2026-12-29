@@ -1057,6 +1057,27 @@ button:focus:not(:focus-visible) {
     margin-bottom: 6px;
 }
 
+.pip-window {
+    border: none;
+    border-radius: 14px;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.pip-video {
+    border-radius: 14px;
+    background-color: black;
+}
+
+.pip-window .pip-controls {
+    border: none;
+    border-radius: 24px;
+    box-shadow: none;
+    background-color: alpha(black, 0.72);
+    color: white;
+    padding: 2px 4px;
+}
+
 /* -----------------------------------------------------------------------------
    Busy overlay — a dimmed scrim covering the window while a background fetch
    runs, with the spinner+message card floating centered on top.

@@ -586,7 +586,7 @@ fn run_self_test(player: Rc<Player>, dir: String, http: String) {
                     && tick_player
                         .mpv
                         .get_string("ytdl-format")
-                        .is_some_and(|f| f.contains("height<=480"))
+                        .is_some_and(|f| f.contains("height=360"))
             }
             "controls-autohide" => {
                 // After ~2s idle: controls + title hidden; show again.

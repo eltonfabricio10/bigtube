@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -87,6 +87,7 @@ impl RepeatMode {
 
 pub struct Player {
     pub(super) mpv: Rc<Mpv>,
+    pub(super) preview_cache: Option<Arc<crate::preview_cache::PreviewCache>>,
     // Fixed texture surface shared by miniature and video window;
     // nothing reparents, nothing reloads (see surface.rs).
     pub(super) surface: Rc<surface::VideoSurface>,
@@ -110,14 +111,14 @@ pub struct Player {
     // True once real video frames are flowing — until then we keep the
     // thumbnail visible instead of the black, frame-less video surface.
     pub(super) showing_frames: Cell<bool>,
-    pub(super) volume: gtk::MenuButton,
+    pub(super) volume: gtk::ScaleButton,
     // Cycles Off → All → One; icon/active state reflect the current mode.
     pub(super) btn_repeat: gtk::ToggleButton,
     pub(super) video_window: adw::Window,
     pub(super) pip_window: adw::Window,
-    pub(super) pip_size: Cell<(i32, i32)>,
     pub(super) pip_size_timer: RefCell<Option<glib::SourceId>>,
-    pub(super) video_content: gtk::WindowHandle,
+    pub(super) pip_size: Cell<(i32, i32)>,
+    pub(super) video_content: adw::ToolbarView,
     pub(super) video_header: adw::HeaderBar,
     pub(super) parent_window: adw::ApplicationWindow,
     pub(super) pip_active: Cell<bool>,
@@ -136,7 +137,7 @@ pub struct Player {
     pub(super) ov_scale: gtk::Scale,
     pub(super) ov_cur: gtk::Label,
     pub(super) ov_tot: gtk::Label,
-    pub(super) ov_volume: gtk::MenuButton,
+    pub(super) ov_volume: gtk::ScaleButton,
     pub(super) ov_reveal: gtk::Revealer,
     pub(super) ov_box: gtk::Box,
     // Bumped on each pointer motion; a scheduled auto-hide only fires if it
@@ -185,6 +186,10 @@ pub struct Player {
     // Watchdog for a first load that never lands (cold ytdl hook):
     // reload once if no FileLoaded arrives in time.
     pub(super) load_gen: Cell<u64>,
+    load_started: Cell<Option<Instant>>,
+    selection_started: Cell<Option<Instant>>,
+    playback_started: Cell<bool>,
+    next_refresh_attempted: Cell<bool>,
     pub(super) file_loaded: Cell<bool>,
     // Observable "current track" handle that result rows watch to highlight the
     // row being played.
@@ -222,7 +227,7 @@ impl Player {
         // Controls visible on open; autohide only after idle motion
         // stops, never hidden before first shown (2026-12-28).
         self.show_controls();
-        self.surface.want_size(size.0, size.1);
+        self.size_video_surface(size.0, size.1);
         self.surface.request_frame();
     }
 
@@ -315,6 +320,18 @@ impl Player {
         );
     }
 
+    pub(crate) fn prefetch_preview(&self, url: &str) {
+        if let Some(cache) = self.preview_cache.as_ref() {
+            cache.prefetch(normalize_music_url(url));
+        }
+    }
+
+    pub(crate) fn prefetch_first_result(&self, url: &str) {
+        if let Some(cache) = self.preview_cache.as_ref() {
+            cache.prefetch_first(normalize_music_url(url));
+        }
+    }
+
     /// Play a local file directly (no yt-dlp), as a one-item queue.
     pub fn play_local(self: &Rc<Self>, path: &str, title: &str, artist: &str) {
         if path.is_empty() {
@@ -355,6 +372,9 @@ impl Player {
             }
         };
         self.index.set(i);
+        self.selection_started.set(Some(Instant::now()));
+        self.load_started.set(None);
+        self.file_loaded.set(false);
         self.set_controls_enabled(true);
         // Publish the current track so result rows highlight the active one.
         self.now_playing.set_url(item.url.as_str());
@@ -376,8 +396,8 @@ impl Player {
 
         self.token.fetch_add(1, Ordering::SeqCst);
         self.stream_active.set(false);
-        // Stop the previous stream NOW so the switch is clean.
-        self.mpv.stop();
+        // loadfile replace stops the old stream itself. Avoid an extra
+        // stop/load cycle while mpv is resolving the next item.
 
         // Reset the time/seek display so it doesn't show the previous video's
         // position until the new one's position updates.
@@ -398,8 +418,8 @@ impl Player {
         if !item.is_local {
             self.set_loading(true);
         }
-        // Local path or web URL alike: mpv opens it directly, resolving
-        // web URLs through its ytdl hook.
+        // Let mpv's ytdl hook load the original URL. The preview cache
+        // shares its extraction results with the hook.
         self.start_stream(&item.url, None);
     }
 
@@ -418,8 +438,18 @@ impl Player {
     /// resolved by mpv's ytdl hook; `audio_url` adds a separate audio
     /// stream in the same load.
     fn start_stream(self: &Rc<Self>, url: &str, audio_url: Option<&str>) {
+        self.start_stream_attempt(url, audio_url, true);
+    }
+
+    fn start_stream_attempt(self: &Rc<Self>, url: &str, audio_url: Option<&str>, retry: bool) {
         self.paused_by_user.set(false);
         self.pending_seek.set(None);
+        self.load_started.set(Some(Instant::now()));
+        self.playback_started.set(false);
+        self.next_refresh_attempted.set(false);
+        self.surface.reset_frame();
+        self.set_loading(true);
+        self.file_loaded.set(false);
         // vo=libmpv drops the file if no render context exists yet; the
         // miniature starts on the thumbnail, so realize explicitly.
         self.surface.realize();
@@ -429,11 +459,11 @@ impl Player {
         let rc = self.mpv.load(&video_uri, audio_uri.as_deref());
         if rc < 0 {
             tracing::warn!("mpv loadfile refused: {}", mpv::error_string(rc));
+            self.load_started.set(None);
             self.set_loading(false);
             return;
         }
         self.stream_active.set(true);
-        self.file_loaded.set(false);
         self.set_play_icon("bigtube-media-playback-pause-symbolic");
         self.surface.request_frame();
         // First playback of a session can stall in a cold ytdl hook
@@ -441,6 +471,9 @@ impl Player {
         // loaded in 25s, reload the same item once.
         let gen = self.load_gen.get().wrapping_add(1);
         self.load_gen.set(gen);
+        if !retry {
+            return;
+        }
         let player = self.clone();
         let url_owned = url.to_string();
         let audio_owned = audio_url.map(str::to_string);
@@ -450,7 +483,7 @@ impl Player {
                 && !player.file_loaded.get()
             {
                 tracing::warn!("mpv load stalled 25s, reloading once");
-                player.start_stream(&url_owned, audio_owned.as_deref());
+                player.start_stream_attempt(&url_owned, audio_owned.as_deref(), false);
             }
         });
     }
@@ -463,15 +496,24 @@ impl Player {
             match event {
                 MpvEvent::FileLoaded => {
                     self.file_loaded.set(true);
-                    self.set_loading(false);
-                    if self.video_available.get() {
-                        self.showing_frames.set(true);
-                        self.update_inline();
+                    if let Some(started) = self.load_started.get() {
+                        tracing::info!(
+                            "preview file loaded in {} ms",
+                            started.elapsed().as_millis()
+                        );
                     }
                     self.surface.request_frame();
                 }
                 MpvEvent::PlaybackRestart => {
-                    self.set_loading(false);
+                    if self.file_loaded.get() {
+                        self.playback_started.set(true);
+                        if let Some(started) = self.load_started.get() {
+                            tracing::info!(
+                                "preview playback restart in {} ms",
+                                started.elapsed().as_millis()
+                            );
+                        }
+                    }
                     self.surface.request_frame();
                 }
                 MpvEvent::EndFile { reason, error } => match reason {
@@ -501,6 +543,60 @@ impl Player {
                 },
                 _ => {}
             }
+        }
+        // FileLoaded only means the demuxer opened. Wait for a rendered
+        // video frame, or for the audio playback restart on audio-only files.
+        if self.load_started.get().is_some() && self.file_loaded.get() {
+            let has_video = self.video_available.get()
+                && (!self.playback_started.get()
+                    || self.mpv.get_double("video-params/w").is_some());
+            let ready = if has_video {
+                self.surface.has_frame()
+            } else {
+                self.playback_started.get()
+            };
+            if ready {
+                if let Some(started) = self.load_started.take() {
+                    tracing::info!("preview started in {} ms", started.elapsed().as_millis());
+                }
+                if let Some(started) = self.selection_started.take() {
+                    tracing::info!(
+                        "selection to playback ready: {} ms",
+                        started.elapsed().as_millis()
+                    );
+                }
+                self.set_loading(false);
+                self.showing_frames.set(has_video);
+                self.update_inline();
+                self.prefetch_next(false);
+            }
+        }
+    }
+
+    fn prefetch_next(&self, refresh: bool) {
+        let Some(cache) = self.preview_cache.as_ref() else {
+            return;
+        };
+        let queue = self.queue.borrow();
+        let index = self.index.get();
+        let next = match self.repeat_mode.get() {
+            RepeatMode::One => return,
+            RepeatMode::All if !queue.is_empty() => (index + 1) % queue.len(),
+            _ => index + 1,
+        };
+        let Some(item) = queue.get(next) else { return };
+        if item.is_local
+            || queue
+                .get(index)
+                .is_some_and(|current| current.url == item.url)
+        {
+            return;
+        }
+        let url = normalize_music_url(&item.url);
+        if refresh {
+            cache.refresh_soon(url);
+        } else {
+            cache.prefetch(url);
         }
     }
 
@@ -649,15 +745,25 @@ impl Player {
         }
         self.video_window.set_content(None::<&gtk::Widget>);
         self.pip_window.set_content(Some(&self.video_content));
-        // This is the PiP window's first map; its default size now determines
-        // the compact initial geometry instead of reusing the video window's.
         self.pip_window
             .set_size_request(PIP_MIN_WIDTH, PIP_MIN_HEIGHT);
-        let (pip_width, pip_height) = self.pip_size.get();
-        self.pip_window.set_default_size(pip_width, pip_height);
-        self.pip_window.present();
-        self.start_pip_size_tracking();
-        self.show_controls();
+        let (width, height) = self.pip_size.get();
+        self.pip_window.set_default_size(width, height);
+        // Let GTK finish the main window's minimize/unmap frame before
+        // mapping the PiP. Presenting during that transition can race the
+        // compositor's frame-timing callbacks.
+        let player = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(player) = player.upgrade() else {
+                return;
+            };
+            if player.pip_active.get() {
+                player.pip_window.present();
+                player.start_pip_size_tracking();
+                player.update_inline();
+                player.show_controls();
+            }
+        });
     }
 
     pub(crate) fn restore_from_picture_in_picture(self: &Rc<Self>) {
@@ -669,20 +775,20 @@ impl Player {
     }
 
     pub(crate) fn shutdown(&self) {
-        self.save_pip_size();
         self.stop_pip_size_tracking();
-        self.pip_window.set_opacity(1.0);
         self.pip_active.set(false);
         self.pip_restore_visible.set(false);
         self.pip_window.set_visible(false);
         self.video_window.set_visible(false);
         self.stop();
+        if let Some(cache) = &self.preview_cache {
+            cache.cleanup();
+        }
     }
 
     fn leave_picture_in_picture(self: &Rc<Self>, present_video_window: bool) {
         self.save_pip_size();
         self.stop_pip_size_tracking();
-        self.pip_window.set_opacity(1.0);
         if !self.pip_active.replace(false) {
             return;
         }
@@ -732,6 +838,7 @@ impl Player {
         }
         if self.pip_size.replace(size) != size {
             persist_setting("player_pip_size", json!([size.0, size.1]));
+            self.update_inline();
         }
     }
 
@@ -745,19 +852,47 @@ impl Player {
     }
 
     fn set_pip_control_mode(&self, active: bool) {
+        self.surface.set_pip_crop(active);
         self.ov_box.set_halign(if active {
             gtk::Align::Center
         } else {
             gtk::Align::Fill
         });
         self.ov_box.set_hexpand(!active);
+        self.ov_reveal.set_halign(if active {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+        self.ov_reveal.set_hexpand(!active);
+        self.ov_prev.set_visible(!active);
+        self.ov_next.set_visible(!active);
+        self.ov_back10.set_visible(!active);
+        self.ov_fwd10.set_visible(!active);
         self.ov_cur.set_visible(!active);
         self.ov_scale.set_visible(!active);
         self.ov_tot.set_visible(!active);
-        self.ov_volume.set_visible(!active);
+        self.ov_volume.set_visible(true);
         self.ov_fs.set_visible(!active);
         self.ov_return.set_visible(active);
         self.ov_close.set_visible(active);
+        if active {
+            self.video_overlay.remove_css_class("video-frame");
+            self.video_overlay.add_css_class("pip-video");
+            self.video_overlay.set_overflow(gtk::Overflow::Hidden);
+            self.ov_box.add_css_class("pip-controls");
+            self.ov_box.set_margin_start(6);
+            self.ov_box.set_margin_end(6);
+            self.ov_box.set_margin_bottom(6);
+        } else {
+            self.video_overlay.remove_css_class("pip-video");
+            self.video_overlay.set_overflow(gtk::Overflow::Visible);
+            self.video_overlay.add_css_class("video-frame");
+            self.ov_box.remove_css_class("pip-controls");
+            self.ov_box.set_margin_start(10);
+            self.ov_box.set_margin_end(10);
+            self.ov_box.set_margin_bottom(10);
+        }
     }
 
     /// Show the inline video for video items; fall back to the thumbnail (and
@@ -765,8 +900,14 @@ impl Player {
     fn set_video_enabled(&self, enabled: bool) {
         self.video_available.set(enabled);
         if !enabled {
-            if self.pip_active.get() {
+            if self.pip_active.replace(false) {
                 self.pip_window.set_visible(false);
+                self.pip_window.set_content(None::<&gtk::Widget>);
+                self.video_window.set_content(Some(&self.video_content));
+                self.pip_restore_visible.set(false);
+                self.set_pip_control_mode(false);
+                self.video_header.set_visible(true);
+                self.video_toolbar.set_reveal_top_bars(true);
             } else {
                 self.video_window.set_visible(false);
             }
@@ -787,17 +928,41 @@ impl Player {
         // share the one texture surface.rs renders. Switching only
         // changes the render size and asks for the next frame, so
         // there is no reload and no delay.
-        if self.pip_active.get() || self.video_window_open.get() {
-            let (w, h) = if self.pip_active.get() {
-                self.pip_size.get()
-            } else {
-                (self.video_window.width(), self.video_window.height())
-            };
-            self.surface.want_size(w.max(320), h.max(180));
+        let (w, h) = if self.pip_active.get() {
+            self.pip_size.get()
+        } else if self.video_window_open.get() {
+            (self.video_window.width(), self.video_window.height())
         } else {
-            self.surface.want_size(640, 360);
-        }
+            (640, 360)
+        };
+        self.size_video_surface(w, h);
         self.surface.request_frame();
+    }
+
+    /// Keep letterboxing out of the shared texture. GTK can then crop
+    /// the miniature/PiP or contain the full video as appropriate.
+    fn size_video_surface(&self, width: i32, height: i32) {
+        let (mut w, mut h) = (width.max(320), height.max(180));
+        let display_size = self
+            .mpv
+            .get_double("video-params/dw")
+            .zip(self.mpv.get_double("video-params/dh"))
+            .or_else(|| {
+                self.mpv
+                    .get_double("video-params/w")
+                    .zip(self.mpv.get_double("video-params/h"))
+            });
+        if let Some((vw, vh)) = display_size {
+            if vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0 {
+                let aspect = vw / vh;
+                if f64::from(w) / f64::from(h) > aspect {
+                    h = (f64::from(w) / aspect).ceil() as i32;
+                } else {
+                    w = (f64::from(h) * aspect).ceil() as i32;
+                }
+            }
+        }
+        self.surface.want_size(w, h);
     }
 
     /// Enable/disable all transport controls (idle = nothing playing).
@@ -876,6 +1041,8 @@ impl Player {
         // Invalidate any pending resolution and clear the queue.
         self.token.fetch_add(1, Ordering::SeqCst);
         self.stream_active.set(false);
+        self.load_started.set(None);
+        self.selection_started.set(None);
         self.queue.replace(Vec::new());
         self.index.set(0);
         // Clear the highlight: nothing is playing anymore.
@@ -942,11 +1109,21 @@ impl Player {
         let buffering = self.mpv.get_flag("paused-for-cache").unwrap_or(false);
         if buffering && !self.paused_by_user.get() {
             self.set_loading(true);
-        } else if !buffering {
+        } else if !buffering && self.load_started.get().is_none() {
             self.set_loading(false);
         }
         let pos = self.mpv.get_double("time-pos").unwrap_or(0.0);
         let dur = self.mpv.get_double("duration").unwrap_or(0.0);
+        // The initial prefetch may expire during a long track. Refresh
+        // shortly before the transition so the next URL is still fresh.
+        if self.file_loaded.get()
+            && dur > 60.0
+            && pos > 0.0
+            && dur - pos <= 30.0
+            && !self.next_refresh_attempted.replace(true)
+        {
+            self.prefetch_next(true);
+        }
         self.duration.set(dur);
         if dur > 0.0 {
             let frac = (pos / dur).clamp(0.0, 1.0);

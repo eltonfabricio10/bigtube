@@ -19,6 +19,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
 use gtk::gdk;
@@ -31,6 +32,7 @@ use crate::mpv::{self, RenderContext};
 struct FrameTarget {
     fbo: u32,
     texture: u32,
+    sync: usize,
     width: i32,
     height: i32,
 }
@@ -41,9 +43,14 @@ pub(crate) struct VideoSurface {
     window_picture: gtk::Picture,
     render: RefCell<Option<RenderContext>>,
     target: RefCell<FrameTarget>,
+    // GTK may retain a frame after the next render. Only recycle its GL
+    // resources after the texture's release callback has run.
+    released: Arc<Mutex<Vec<FrameTarget>>>,
     /// Render size requested by whoever is visible (window > miniature).
     want: Cell<(i32, i32)>,
     frame_pending: Cell<bool>,
+    has_frame: Cell<bool>,
+    last_render_size: Cell<(i32, i32)>,
 }
 
 impl VideoSurface {
@@ -62,8 +69,11 @@ impl VideoSurface {
             window_picture,
             render: RefCell::new(None),
             target: RefCell::new(FrameTarget::default()),
+            released: Arc::new(Mutex::new(Vec::new())),
             want: Cell::new((640, 360)),
             frame_pending: Cell::new(false),
+            has_frame: Cell::new(false),
+            last_render_size: Cell::new((0, 0)),
         })
     }
 
@@ -71,16 +81,26 @@ impl VideoSurface {
         &self.mini_picture
     }
 
-    /// The window picture wrapped in GtkGraphicsOffload when the
-    /// runtime GTK has it (4.14+), so the compositor can take the
-    /// texture straight to a subsurface; plain picture otherwise.
-    /// FFI by name: the gtk4 crate only binds it from feature v4_16,
-    /// which would drop the Ubuntu 24.04 package (GTK 4.14).
+    pub(super) fn reset_frame(&self) {
+        self.has_frame.set(false);
+    }
+
+    pub(super) fn has_frame(&self) -> bool {
+        self.has_frame.get()
+    }
+
+    pub(super) fn set_pip_crop(&self, enabled: bool) {
+        self.window_picture.set_content_fit(if enabled {
+            gtk::ContentFit::Cover
+        } else {
+            gtk::ContentFit::Contain
+        });
+    }
+
+    /// Render through GTK's normal scene graph. GraphicsOffload can
+    /// reject cropped source rectangles when the PiP uses Cover.
     pub(super) fn window_widget(&self) -> gtk::Widget {
-        match graphics_offload_new(&self.window_picture) {
-            Some(widget) => widget,
-            None => self.window_picture.clone().upcast(),
-        }
+        self.window_picture.clone().upcast()
     }
 
     pub(super) fn realize(&self) {
@@ -158,21 +178,55 @@ impl VideoSurface {
         if self.area.error().is_some() {
             return;
         }
-        ctx.update();
+        let update = ctx.update();
         let (width, height) = self.want.get();
+        // A resize or the first frame still needs a render. Otherwise an
+        // idle request without a new mpv frame only invalidates GTK again.
+        if update & 1 == 0 && self.has_frame.get() && self.last_render_size.get() == (width, height)
+        {
+            gdk::GLContext::clear_current();
+            return;
+        }
         let mut target = self.target.borrow_mut();
+        let mut released = self.released.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(frame) = released.pop() {
+            *target = frame;
+            target.clear_sync();
+        }
+        // Keep a small pool to avoid allocating a texture on every frame.
+        // Destroy stale sizes and excess buffers with the GL context current.
+        let mut i = 0;
+        while i < released.len() {
+            if released[i].width != width || released[i].height != height || i >= 3 {
+                let mut frame = released.swap_remove(i);
+                frame.destroy();
+            } else {
+                i += 1;
+            }
+        }
+        drop(released);
         if !target.ensure(width, height) {
             gdk::GLContext::clear_current();
             return;
         }
-        ctx.render(target.fbo as i32, target.width, target.height);
+        let rendered = ctx.render(target.fbo as i32, target.width, target.height);
         mpv::force_opaque();
-        let texture = target.paintable(self.area.context().as_ref());
+        target.sync = gl::frame_fence();
+        let texture = self.area.context().map(|context| {
+            let frame = std::mem::take(&mut *target);
+            let released = self.released.clone();
+            frame.into_paintable(&context, released)
+        });
         drop(target);
         gdk::GLContext::clear_current();
         if let Some(texture) = texture {
+            self.last_render_size.set((width, height));
             self.mini_picture.set_paintable(Some(&texture));
             self.window_picture.set_paintable(Some(&texture));
+            // MPV_RENDER_UPDATE_FRAME indicates a newly available frame.
+            if rendered && update & 1 != 0 {
+                self.has_frame.set(true);
+            }
         }
     }
 }
@@ -225,6 +279,7 @@ impl FrameTarget {
     }
 
     fn destroy(&mut self) {
+        self.clear_sync();
         if self.fbo != 0 {
             gl::delete_framebuffer(self.fbo);
             self.fbo = 0;
@@ -237,40 +292,37 @@ impl FrameTarget {
         self.height = 0;
     }
 
-    /// Wrap the texture as a paintable both pictures can share. The
-    /// texture itself stays ours; GTK only borrows the id, and the
-    /// next render reuses it in place.
-    fn paintable(&self, context: Option<&gdk::GLContext>) -> Option<gdk::Texture> {
-        let context = context?;
-        let texture = unsafe {
-            gdk::GLTextureBuilder::new()
+    fn clear_sync(&mut self) {
+        if self.sync != 0 {
+            gl::delete_sync(self.sync);
+            self.sync = 0;
+        }
+    }
+
+    /// GTK owns the use of this frame until the release callback runs.
+    fn into_paintable(
+        self,
+        context: &gdk::GLContext,
+        released: Arc<Mutex<Vec<FrameTarget>>>,
+    ) -> gdk::Texture {
+        unsafe {
+            let mut builder = gdk::GLTextureBuilder::new()
                 .set_context(Some(context))
                 .set_id(self.texture)
                 .set_width(self.width)
                 .set_height(self.height)
-                .set_format(gdk::MemoryFormat::R8g8b8a8)
-                .build()
-        };
-        Some(texture)
+                .set_format(gdk::MemoryFormat::R8g8b8a8);
+            if self.sync != 0 {
+                builder = builder.set_sync(Some(self.sync as *const c_void));
+            }
+            builder.build_with_release_func(move || {
+                released
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(self);
+            })
+        }
     }
-}
-
-/// `gtk_graphics_offload_new(child)` resolved at runtime.
-fn graphics_offload_new(child: &gtk::Picture) -> Option<gtk::Widget> {
-    use glib::translate::{FromGlibPtrNone, ToGlibPtr};
-    type NewFn = unsafe extern "C" fn(*mut gtk::ffi::GtkWidget) -> *mut gtk::ffi::GtkWidget;
-    let ptr = mpv::symbol("gtk_graphics_offload_new")?;
-    let new: NewFn = unsafe { std::mem::transmute(ptr) };
-    let child_ptr: *mut gtk::ffi::GtkWidget = child.upcast_ref::<gtk::Widget>().to_glib_none().0;
-    let widget = unsafe { new(child_ptr) };
-    if widget.is_null() {
-        return None;
-    }
-    let widget: gtk::Widget = unsafe { gtk::Widget::from_glib_none(widget) };
-    widget.set_hexpand(true);
-    widget.set_vexpand(true);
-    tracing::info!("video window: GtkGraphicsOffload surface");
-    Some(widget)
 }
 
 /// The handful of GL entry points the frame target needs, resolved
@@ -293,6 +345,32 @@ mod gl {
     const FRAMEBUFFER: u32 = 0x8D40;
     const COLOR_ATTACHMENT0: u32 = 0x8CE0;
     const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+
+    pub(super) fn frame_fence() -> usize {
+        type Fence = unsafe extern "C" fn(u32, u32) -> *mut c_void;
+        type Flush = unsafe extern "C" fn();
+        if let (Some(fence), Some(flush)) = (proc::<Fence>("glFenceSync"), proc::<Flush>("glFlush"))
+        {
+            let sync = unsafe { fence(0x9117, 0) };
+            if !sync.is_null() {
+                unsafe { flush() };
+                return sync as usize;
+            }
+        }
+        // Fall back to a full GPU wait if fences are unavailable.
+        type F = unsafe extern "C" fn();
+        if let Some(f) = proc::<F>("glFinish") {
+            unsafe { f() };
+        }
+        0
+    }
+
+    pub(super) fn delete_sync(sync: usize) {
+        type F = unsafe extern "C" fn(*mut c_void);
+        if let Some(f) = proc::<F>("glDeleteSync") {
+            unsafe { f(sync as *mut c_void) };
+        }
+    }
 
     fn proc<T>(name: &str) -> Option<T> {
         let ptr = mpv::gl_proc(name);

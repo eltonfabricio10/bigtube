@@ -1578,3 +1578,7 @@ msgstr "Impossible d'enregistrer la configuration mise à jour. Les paramètres 
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Le format demandé n'est pas disponible !"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Volume (jusqu’à 150 %)"

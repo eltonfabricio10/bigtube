@@ -197,6 +197,12 @@ pub(crate) fn build_search_page(state: &Rc<AppState>) -> gtk::Widget {
             row.set_favorite_handlers(fav_toggle, fav_query, crate::app::favorites::watch());
             if let Some(player) = state.player.borrow().clone() {
                 row.set_now_playing(player.now_playing());
+                let player = Rc::downgrade(&player);
+                row.set_preview_prefetch(move |url| {
+                    if let Some(player) = player.upgrade() {
+                        player.prefetch_preview(url);
+                    }
+                });
             }
             row.set_item(video);
             row.upcast::<gtk::Widget>()
@@ -963,6 +969,14 @@ fn run_search(state: &Rc<AppState>, query: String, source: String, kind: String)
                 }
                 state.update_search_empty();
                 state.refresh_selection_count();
+                // Warm only the first playable result; the other rows are
+                // resolved when the pointer rests on their Play button.
+                let first = (0..state.search_store.n_items())
+                    .filter_map(|i| state.search_store.item(i)?.downcast::<VideoObject>().ok())
+                    .find(|item| !item.is_playlist() && !item.is_channel());
+                if let (Some(item), Some(player)) = (first, state.player.borrow().clone()) {
+                    player.prefetch_first_result(&item.url());
+                }
                 // Nothing playable came back.
                 if state.search_store.n_items() == 0 {
                     if is_url_search && save {

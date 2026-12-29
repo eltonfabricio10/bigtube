@@ -524,6 +524,14 @@ pub fn build_window(app: &adw::Application) {
 
     // Flush debounced config writes after player shutdown, which may persist
     // the final PiP dimensions.
+    let shutdown_state = Rc::downgrade(&state);
+    app.connect_shutdown(move |_| {
+        if let Some(state) = shutdown_state.upgrade() {
+            if let Some(player) = state.player.borrow().as_ref() {
+                player.shutdown();
+            }
+        }
+    });
     let close_state = Rc::downgrade(&state);
     let close_app = window.application();
     window.connect_close_request(move |win| {

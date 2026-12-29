@@ -1557,3 +1557,7 @@ msgstr ""
 #: bigtube-gui
 msgid "This configuration contains obsolete settings. Continue to remove them and keep your data, or reset all app data and restart."
 msgstr ""
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr ""

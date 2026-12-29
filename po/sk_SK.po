@@ -1566,3 +1566,7 @@ msgstr "Nepodarilo sa uložiť aktualizovanú konfiguráciu. Zastarané nastaven
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Požadovaný formát nie je k dispozícii!"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Hlasitosť (až 150 %)"

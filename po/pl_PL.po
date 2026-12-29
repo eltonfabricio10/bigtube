@@ -1571,3 +1571,7 @@ msgstr "Nie udało się zapisać zaktualizowanej konfiguracji. Przestarzałe ust
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Żądany format jest niedostępny!"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Głośność (do 150%)"

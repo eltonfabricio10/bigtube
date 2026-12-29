@@ -169,6 +169,16 @@ pub struct Mpv {
 }
 
 impl Mpv {
+    /// Switch the hook executable for subsequent loads. The hook observes
+    /// script-opts changes and clears its cached executable path.
+    pub fn set_preview_ytdl_path(&self, path: &str) {
+        let opts = format!("ytdl_hook-all_formats=no,ytdl_hook-ytdl_path={path}");
+        let rc = self.set_property("script-opts", &opts);
+        if rc < 0 {
+            tracing::warn!("mpv script-opts update refused: {}", error_string(rc));
+        }
+    }
+
     /// Create and initialize a handle configured for embedded preview:
     /// libmpv video output (rendered by us into a GtkGLArea), no OSC,
     /// no key bindings. The ytdl hook stays ON: mpv itself resolves web
@@ -200,15 +210,20 @@ impl Mpv {
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),
             ("ytdl", "yes"),
-            ("ytdl-format", "bv[height<=480]+ba/b[height<=480]"),
+            ("ytdl-format", crate::preview_cache::FORMAT),
+            // The bundled ytdl hook otherwise requests subtitles for every
+            // language on every preview. A non-matching language prevents
+            // that work while retaining the selected audio/video streams.
+            ("ytdl-raw-options", "sub-langs=none"),
             ("idle", "yes"),
             ("keep-open", "no"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "64MiB"),
             ("demuxer-max-back-bytes", "32MiB"),
             ("audio-client-name", "BigTube"),
+            ("volume-max", "150"),
             // big-multimedia apply_video_options, except hwdec: auto-safe
-            // delivered no frames under Xvfb here, preview is 480p.
+            // delivered no frames under Xvfb here, preview is capped at 360p.
             ("hwdec", "no"),
             ("gpu-hwdec-interop", "auto"),
             ("dither-depth", "no"),
@@ -232,15 +247,21 @@ impl Mpv {
         }
         if let Ok(log) = std::env::var("BIGTUBE_MPV_LOG") {
             let _ = mpv.set_option("log-file", &log);
-            let _ = mpv.set_option("msg-level", "all=warn");
-        }
-        if let Some(path) = ytdl_path {
-            // Point the hook at the yt-dlp the app itself maintains.
-            let opts = format!("ytdl_hook-ytdl_path={path}");
-            let rc = mpv.set_option("script-opts", &opts);
+            let level =
+                std::env::var("BIGTUBE_MPV_LOG_LEVEL").unwrap_or_else(|_| "all=warn".to_string());
+            let rc = mpv.set_option("msg-level", &level);
             if rc < 0 {
-                tracing::warn!("mpv script-opts refused: {}", error_string(rc));
+                tracing::warn!("mpv log level refused: {}", error_string(rc));
             }
+        }
+        // Avoid constructing tracks for every available format in preview.
+        let mut opts = "ytdl_hook-all_formats=no".to_string();
+        if let Some(path) = ytdl_path {
+            opts.push_str(&format!(",ytdl_hook-ytdl_path={path}"));
+        }
+        let rc = mpv.set_option("script-opts", &opts);
+        if rc < 0 {
+            tracing::warn!("mpv script-opts refused: {}", error_string(rc));
         }
         let rc = unsafe { mpv_initialize(handle) };
         if rc < 0 {
@@ -451,7 +472,7 @@ impl RenderContext {
 
     /// Render one frame into framebuffer `fbo` at `width`x`height`
     /// device pixels. The GL context must be current.
-    pub fn render(&self, fbo: i32, width: i32, height: i32) {
+    pub fn render(&self, fbo: i32, width: i32, height: i32) -> bool {
         let mut fbo_param = MpvOpenglFbo {
             fbo,
             w: width,
@@ -486,6 +507,7 @@ impl RenderContext {
         if rc < 0 {
             tracing::warn!("mpv render failed: {}", error_string(rc));
         }
+        rc >= 0
     }
 
     pub fn update(&self) -> u64 {

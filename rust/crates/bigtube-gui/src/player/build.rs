@@ -19,7 +19,7 @@ use serde_json::json;
 use super::harness::maybe_run_self_test;
 use super::helpers::{
     add_controls_motion_controller, add_pip_drag_controller, persist_setting, pip_resize_cursor,
-    pip_resize_edge, volume_control, volume_icon, PIP_MIN_HEIGHT, PIP_MIN_WIDTH,
+    pip_resize_edge, volume_control, PIP_MIN_HEIGHT, PIP_MIN_WIDTH, VOLUME_ICONS,
 };
 use super::surface::VideoSurface;
 use super::{Player, RepeatMode};
@@ -36,13 +36,66 @@ pub fn build(
         .unwrap_or_else(|e| e.into_inner())
         .get_yt_dlp_path()
         .ok();
-    let mpv = match Mpv::new(ytdl_path.as_deref()) {
+    let preview_cache =
+        ytdl_path
+            .as_deref()
+            .and_then(|path| match crate::preview_cache::PreviewCache::new(path) {
+                Ok(cache) => Some(cache),
+                Err(error) => {
+                    tracing::warn!("preview cache unavailable: {error}");
+                    None
+                }
+            });
+    let hook_path = preview_cache.as_ref().map(|cache| cache.wrapper());
+    let mpv = match Mpv::new(
+        hook_path
+            .as_deref()
+            .and_then(|p| p.to_str())
+            .or(ytdl_path.as_deref()),
+    ) {
         Ok(mpv) => Rc::new(mpv),
         Err(error) => {
             tracing::warn!("playback disabled — libmpv unavailable: {error}");
             return None;
         }
     };
+    // A system installation can start faster than the bundled executable.
+    // Check versions off the GTK thread and only switch for an exact match.
+    if let Some(managed) = ytdl_path.clone() {
+        let system = std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join("yt-dlp"))
+                .find(|path| path.is_file())
+        });
+        if let Some(system) = system.filter(|path| path != std::path::Path::new(&managed)) {
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let version =
+                    bigtube_core::updater::get_local_version(std::path::Path::new(&managed));
+                let system_version = bigtube_core::updater::get_local_version(&system);
+                let matching = version.as_deref().is_some_and(|v| {
+                    !v.is_empty()
+                        && v != "Unknown"
+                        && v != "Error"
+                        && Some(v) == system_version.as_deref()
+                });
+                let _ = tx.send_blocking(matching.then_some(system));
+            });
+            let player_mpv = mpv.clone();
+            let cache = preview_cache.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(Some(path)) = rx.recv().await {
+                    if let Some(cache) = cache {
+                        if let Err(error) = cache.set_executable(&path) {
+                            tracing::warn!("could not update preview resolver: {error}");
+                        }
+                    } else {
+                        player_mpv.set_preview_ytdl_path(&path.to_string_lossy());
+                    }
+                }
+            });
+        }
+    }
     // Fixed surface: mpv renders into a texture both pictures share
     // (see surface.rs). The GLArea never moves; it only owns the GL
     // context, covered in the miniature.
@@ -107,7 +160,9 @@ pub fn build(
 
     // Volume + mute mirror for the video window, kept in sync with the bottom
     // bar's audio volume element.
-    let (ov_volume, ov_vol_scale, ov_vol_mute) = volume_control();
+    let (ov_volume, ov_vol_mute) = volume_control();
+    let ov_volume_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    ov_volume_group.append(&ov_volume);
 
     // A single slim row: transport + time + seek + volume + fullscreen.
     let ov_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -129,7 +184,7 @@ pub fn build(
     ov_box.append(&ov_cur);
     ov_box.append(&ov_scale);
     ov_box.append(&ov_tot);
-    ov_box.append(&ov_volume);
+    ov_box.append(&ov_volume_group);
     ov_box.append(&ov_fs);
 
     let ov_reveal = gtk::Revealer::new();
@@ -160,8 +215,6 @@ pub fn build(
     video_view.set_top_bar_style(adw::ToolbarStyle::Flat);
     video_view.add_top_bar(&header);
     video_view.set_content(Some(&overlay));
-    let drag_handle = gtk::WindowHandle::new();
-    drag_handle.set_child(Some(&video_view));
     let video_window = adw::Window::builder()
         .transient_for(parent)
         .title(tr("BigTube Player"))
@@ -169,12 +222,12 @@ pub fn build(
         .default_height(480)
         .resizable(true)
         .hide_on_close(true)
-        .content(&drag_handle)
+        .content(&video_view)
         .build();
     crate::app::apply_theme_classes(&video_window);
-    // Use a fresh native surface for PiP so its initial size is independent of
-    // the video window's saved fullscreen/maximized geometry.
+
     let pip_window = adw::Window::builder()
+        .transient_for(parent)
         .title("Picture-in-Picture")
         .default_width(PIP_MIN_WIDTH)
         .default_height(PIP_MIN_HEIGHT)
@@ -182,6 +235,8 @@ pub fn build(
         .decorated(false)
         .hide_on_close(true)
         .build();
+    pip_window.add_css_class("pip-window");
+    crate::app::apply_theme_classes(&pip_window);
     let pip_size = bigtube_core::config::global()
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -193,10 +248,6 @@ pub fn build(
             (width >= PIP_MIN_WIDTH && height >= PIP_MIN_HEIGHT).then_some((width, height))
         })
         .unwrap_or((PIP_MIN_WIDTH, PIP_MIN_HEIGHT));
-    if let Some(app) = parent.application() {
-        pip_window.set_application(Some(&app));
-    }
-    crate::app::apply_theme_classes(&pip_window);
 
     // --- Bottom bar (control_box) — floating, rounded card with a shadow. ---
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -364,7 +415,9 @@ pub fn build(
 
     // Volume + mute for the bottom bar (one speaker button; the slider and the
     // mute toggle live in its popover).
-    let (volume, vol_scale, vol_mute) = volume_control();
+    let (volume, vol_mute) = volume_control();
+    let volume_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    volume_group.append(&volume);
     // Restore the persisted volume (and mirror it into the pipeline/overlay —
     // the sync handlers below aren't connected yet at this point).
     let saved_volume = bigtube_core::config::global()
@@ -373,9 +426,10 @@ pub fn build(
         .get("player_volume")
         .as_f64()
         .unwrap_or(1.0)
-        .clamp(0.0, 1.0);
-    vol_scale.set_value(saved_volume);
-    ov_vol_scale.set_value(saved_volume);
+        .clamp(0.0, 1.5);
+    let saved_volume = (saved_volume * 10.0).round() / 10.0;
+    volume.set_value(saved_volume);
+    ov_volume.set_value(saved_volume);
     mpv.set_property("volume", &format!("{}", saved_volume * 100.0));
 
     // Repeat mode: Off → All → One (persisted; applied after the Player exists).
@@ -404,11 +458,12 @@ pub fn build(
     bar.append(&title_box);
     bar.append(&player_box);
     bar.append(&btn_repeat);
-    bar.append(&volume);
+    bar.append(&volume_group);
     bar.append(&btn_favorites);
 
     let player = Rc::new(Player {
         mpv: mpv.clone(),
+        preview_cache,
         surface: surface.clone(),
         thumb: thumb.clone(),
         thumb_cover: thumb_cover.clone(),
@@ -431,9 +486,9 @@ pub fn build(
         btn_repeat: btn_repeat.clone(),
         video_window: video_window.clone(),
         pip_window: pip_window.clone(),
-        pip_size: Cell::new(pip_size),
         pip_size_timer: RefCell::new(None),
-        video_content: drag_handle.clone(),
+        pip_size: Cell::new(pip_size),
+        video_content: video_view.clone(),
         video_header: header.clone(),
         parent_window: parent.clone(),
         pip_active: Cell::new(false),
@@ -469,6 +524,10 @@ pub fn build(
         stream_active: Cell::new(false),
         video_window_open: Cell::new(false),
         load_gen: Cell::new(0),
+        load_started: Cell::new(None),
+        selection_started: Cell::new(None),
+        playback_started: Cell::new(false),
+        next_refresh_attempted: Cell::new(false),
         file_loaded: Cell::new(false),
         now_playing: NowPlaying::new(),
         repeat_mode: Cell::new(RepeatMode::Off),
@@ -630,7 +689,7 @@ pub fn build(
     // `set_active` calls from ping-ponging back through the handlers.
     {
         let syncing = Rc::new(Cell::new(false));
-        let scales = [vol_scale.clone(), ov_vol_scale.clone()];
+        let scales = [volume.clone(), ov_volume.clone()];
         let mutes = [vol_mute.clone(), ov_vol_mute.clone()];
         let buttons = [volume.clone(), ov_volume.clone()];
 
@@ -642,11 +701,11 @@ pub fn build(
             let mutes = mutes.clone();
             let buttons = buttons.clone();
             Rc::new(move |value: f64, muted: bool| {
-                mpv.set_property("volume", &format!("{}", value * 100.0));
-                mpv.set_flag("mute", muted);
                 if syncing.replace(true) {
                     return; // already mirroring this change
                 }
+                mpv.set_property("volume", &format!("{}", value * 100.0));
+                mpv.set_flag("mute", muted);
                 for s in &scales {
                     if (s.value() - value).abs() > f64::EPSILON {
                         s.set_value(value);
@@ -661,7 +720,12 @@ pub fn build(
                 // The bar/overlay button shows the level at a glance, so the
                 // popover doesn't have to be open to see it.
                 for b in &buttons {
-                    b.set_icon_name(volume_icon(value, muted));
+                    b.set_icons(if muted {
+                        &["audio-volume-muted-symbolic"]
+                    } else {
+                        VOLUME_ICONS
+                    });
+                    b.set_tooltip_text(Some(&format!("{}: {:.0}%", tr("Volume"), value * 100.0)));
                 }
                 syncing.set(false);
             })
@@ -670,8 +734,12 @@ pub fn build(
         for s in &scales {
             let apply = apply.clone();
             let mute = mutes[0].clone();
-            s.connect_value_changed(move |sc| {
-                let v = sc.value();
+            let syncing = syncing.clone();
+            s.connect_value_changed(move |_, v| {
+                if syncing.get() {
+                    return;
+                }
+                let v = (v * 10.0).round().clamp(0.0, 15.0) / 10.0;
                 persist_setting("player_volume", json!(v));
                 apply(v, mute.is_active());
             });
@@ -680,6 +748,13 @@ pub fn build(
             let apply = apply.clone();
             let scale = scales[0].clone();
             m.connect_toggled(move |mb| apply(scale.value(), mb.is_active()));
+        }
+        for (button, mute) in buttons.iter().zip(mutes.iter()) {
+            let click = gtk::GestureClick::new();
+            click.set_button(3);
+            let mute = mute.clone();
+            click.connect_pressed(move |_, _, _, _| mute.set_active(!mute.is_active()));
+            button.add_controller(click);
         }
         // Normalize icons/tooltips for the restored volume.
         apply(saved_volume, false);
@@ -763,10 +838,6 @@ pub fn build(
     }
     {
         let p = player.clone();
-        pip_window.connect_show(move |_| p.show_controls());
-    }
-    {
-        let p = player.clone();
         pip_window.connect_hide(move |_| {
             if p.pip_active.get() {
                 p.leave_picture_in_picture(false);
@@ -789,7 +860,8 @@ pub fn build(
     {
         let p = player.clone();
         ov_return.connect_clicked(move |_| {
-            p.restore_from_picture_in_picture();
+            p.leave_picture_in_picture(false);
+            p.parent_window.unminimize();
             p.parent_window.present();
         });
     }
@@ -855,12 +927,12 @@ pub fn build(
     // plus the post-blank suppression flag drop the remaining synthetic events.
     add_controls_motion_controller(&video_window, &player);
     add_controls_motion_controller(&pip_window, &player);
-    add_pip_drag_controller(&video_window, &player);
     add_pip_drag_controller(&pip_window, &player);
 
     // Pin the overlay bar while the volume/mute popover is open; restart the
     // auto-hide cycle when it closes (see `ov_menu_open`).
-    if let Some(popup) = player.ov_volume.popover() {
+    {
+        let popup = player.ov_volume.popup();
         let p_open = player.clone();
         popup.connect_map(move |_| p_open.ov_menu_open.set(true));
         let p_close = player.clone();

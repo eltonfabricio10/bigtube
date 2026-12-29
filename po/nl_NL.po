@@ -1569,3 +1569,7 @@ msgstr "De bijgewerkte configuratie kon niet worden opgeslagen. De verouderde in
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Het gevraagde formaat is niet beschikbaar!"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Volume (tot 150%)"

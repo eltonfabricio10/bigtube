@@ -1568,3 +1568,7 @@ msgstr "Avançar 10 segundos"
 #: bigtube-gui
 msgid "Could not save the updated configuration. The obsolete settings may be detected again next time."
 msgstr "Não foi possível guardar a configuração atualizada. As definições obsoletas podem ser detetadas novamente da próxima vez."
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Volume (até 150%)"

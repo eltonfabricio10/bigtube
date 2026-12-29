@@ -12,6 +12,7 @@ mod mpv;
 mod objects;
 mod player;
 mod playlist;
+mod preview_cache;
 mod row;
 mod schedule;
 
@@ -23,6 +24,9 @@ use bigtube_core::enums::APP_ID;
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 
 fn main() {
+    if preview_cache::run_wrapper() {
+        return;
+    }
     // Single binary: CLI flags run headless, no arguments open the GUI.
     if cli::run_if_requested() {
         return;

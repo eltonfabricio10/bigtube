@@ -1562,3 +1562,7 @@ msgstr "Could not save the updated configuration. The obsolete settings may be d
 #: bigtube-gui
 msgid "Requested format is not available!"
 msgstr "Requested format is not available!"
+
+#: bigtube-gui
+msgid "Volume (up to 150%)"
+msgstr "Volume (up to 150%)"

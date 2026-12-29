@@ -301,6 +301,49 @@ impl SearchResultRow {
         Self::default()
     }
 
+    /// Resolve only after the pointer rests on Play, avoiding requests
+    /// while the user scrolls past rows.
+    pub fn set_preview_prefetch(&self, callback: impl Fn(&str) + 'static) {
+        let Some(button) = self.imp().btn_play.get() else {
+            return;
+        };
+        let motion = gtk::EventControllerMotion::new();
+        let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
+        let enter_timer = timer.clone();
+        let row = self.downgrade();
+        let callback = Rc::new(callback);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(id) = enter_timer.borrow_mut().take() {
+                id.remove();
+            }
+            let row = row.clone();
+            let callback = callback.clone();
+            let fired_timer = enter_timer.clone();
+            *enter_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                Duration::from_millis(350),
+                move || {
+                    fired_timer.borrow_mut().take();
+                    if let Some(row) = row.upgrade() {
+                        if !row.is_active() {
+                            if let Some(item) = row.imp().item.borrow().as_ref() {
+                                if !item.is_playlist() && !item.is_channel() {
+                                    callback(&item.url());
+                                }
+                            }
+                        }
+                    }
+                },
+            ));
+        });
+        let leave_timer = timer;
+        motion.connect_leave(move |_| {
+            if let Some(id) = leave_timer.borrow_mut().take() {
+                id.remove();
+            }
+        });
+        button.add_controller(motion);
+    }
+
     /// Give the row the shared "now playing" handle and start watching it, so it
     /// highlights itself whenever its bound item becomes the active track.
     pub fn set_now_playing(&self, now: NowPlaying) {

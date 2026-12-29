@@ -369,6 +369,11 @@ pub(crate) fn open_popover(anchor: &impl IsA<gtk::Widget>, player: &Rc<Player>) 
         stack.set_visible_child_name("empty");
     } else {
         stack.set_visible_child_name("list");
+        if let Some(first) = items.first() {
+            if now_playing.url() != first.url {
+                player.prefetch_preview(&first.url);
+            }
+        }
         for fav in &items {
             let lbr = build_fav_row(fav);
             // Highlight the row that's playing now and mirror the bar's play/pause
