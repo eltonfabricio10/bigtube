@@ -47,6 +47,11 @@ fetch "$raw/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh" linuxdeploy
 # Remove the forced backend from the downloaded plugin before creating the AppDir.
 sed -i -E '/^[[:space:]]*export[[:space:]]+GDK_BACKEND=(x11|X11)([[:space:]]|$)/d' \
   "$tools/linuxdeploy-plugin-gtk.sh"
+# GTK 4's module directory is optional. On a minimal Arch installation it
+# may not exist until an input-method module is installed. The upstream
+# plugin otherwise tries to copy it unconditionally and aborts the bundle.
+sed -i 's#^[[:space:]]*copy_lib_tree "\$gtk4_libdir" "\$APPDIR/"#        [ ! -d "$gtk4_libdir" ] || copy_lib_tree "$gtk4_libdir" "$APPDIR/"#' \
+  "$tools/linuxdeploy-plugin-gtk.sh"
 # appimagetool packages the AppDir in a separate step (we package by hand so the
 # RELR fixup below lands between deploy and packaging).
 fetch "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" appimagetool
