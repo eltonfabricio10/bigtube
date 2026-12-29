@@ -189,6 +189,8 @@ pub struct Player {
     load_started: Cell<Option<Instant>>,
     selection_started: Cell<Option<Instant>>,
     playback_started: Cell<bool>,
+    playback_started_at: Cell<Option<Instant>>,
+    video_frame_timeout_reported: Cell<bool>,
     empty_stream_retry: Cell<bool>,
     next_refresh_attempted: Cell<bool>,
     pub(super) file_loaded: Cell<bool>,
@@ -450,6 +452,8 @@ impl Player {
         self.pending_seek.set(None);
         self.load_started.set(Some(Instant::now()));
         self.playback_started.set(false);
+        self.playback_started_at.set(None);
+        self.video_frame_timeout_reported.set(false);
         self.next_refresh_attempted.set(false);
         self.surface.reset_frame();
         self.set_loading(true);
@@ -511,6 +515,9 @@ impl Player {
                 MpvEvent::PlaybackRestart => {
                     if self.file_loaded.get() {
                         self.playback_started.set(true);
+                        if self.playback_started_at.get().is_none() {
+                            self.playback_started_at.set(Some(Instant::now()));
+                        }
                         if let Some(started) = self.load_started.get() {
                             tracing::info!(
                                 "preview playback restart in {} ms",
@@ -576,9 +583,47 @@ impl Player {
         // FileLoaded only means the demuxer opened. Wait for a rendered
         // video frame, or for the audio playback restart on audio-only files.
         if self.load_started.get().is_some() && self.file_loaded.get() {
-            let has_video = self.video_available.get()
-                && (!self.playback_started.get()
-                    || self.mpv.get_double("video-params/w").is_some());
+            let has_video = self.video_available.get();
+            // Audio can start even when the selected video never produces
+            // a frame. Retry remote video with one muxed stream in that case.
+            if has_video
+                && !self.surface.has_frame()
+                && self
+                    .playback_started_at
+                    .get()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(4))
+                && !self.empty_stream_retry.get()
+            {
+                let item = self.queue.borrow().get(self.index.get()).cloned();
+                if let Some(item) = item.filter(|item| !item.is_local) {
+                    self.empty_stream_retry.set(true);
+                    if let Some(cache) = &self.preview_cache {
+                        cache.invalidate(&normalize_music_url(&item.url));
+                    }
+                    tracing::warn!(
+                        "playback started without a video frame; retrying with a single stream (video width: {:?})",
+                        self.mpv.get_double("video-params/w")
+                    );
+                    self.mpv
+                        .set_property("ytdl-format", crate::preview_cache::MUXED_FORMAT);
+                    self.start_stream_attempt(&item.url, None, true);
+                    return;
+                }
+            }
+            if has_video
+                && !self.surface.has_frame()
+                && self
+                    .playback_started_at
+                    .get()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(8))
+                && !self.video_frame_timeout_reported.replace(true)
+            {
+                tracing::warn!("no video frame received after playback started");
+                self.set_loading(false);
+                (self.on_stream_error)(StreamError::ExtractionFailed(
+                    "Playback started without a rendered video frame".to_string(),
+                ));
+            }
             let ready = if has_video {
                 self.surface.has_frame()
             } else {

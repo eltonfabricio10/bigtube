@@ -527,6 +527,8 @@ pub fn build(
         load_started: Cell::new(None),
         selection_started: Cell::new(None),
         playback_started: Cell::new(false),
+        playback_started_at: Cell::new(None),
+        video_frame_timeout_reported: Cell::new(false),
         empty_stream_retry: Cell::new(false),
         next_refresh_attempted: Cell::new(false),
         file_loaded: Cell::new(false),

@@ -301,28 +301,22 @@ jobs:
     if: ${{ needs.prepare-release.outputs.should_release == 'true' }}
     runs-on: ubuntu-latest
     container:
-      # Build on Debian 13 "trixie" (GTK 4.18, libadwaita 1.6, glibc 2.41). The
-      # AppImage bundles GTK4/libadwaita + libmpv (linuxdeploy follows the
-      # binary's DT_NEEDED), so it runs on any x86_64 system with glibc >= 2.41
-      # regardless of the distro's GTK version. (Older systems use the
-      # .deb/.rpm/AUR instead.)
-      image: debian:trixie
+      # Match the Arch library stack used by the working local AppImage.
+      # The Ubuntu runner only hosts this container. The bundled libraries
+      # and glibc requirements come from Arch.
+      image: archlinux:base-devel
     env:
-      DEBIAN_FRONTEND: noninteractive
       PKGVER: ${{ needs.prepare-release.outputs.pkgver }}
     steps:
       - name: Install build + bundle tooling
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates curl git build-essential pkg-config gettext \
-            file patchelf desktop-file-utils librsvg2-common librsvg2-bin ffmpeg \
+          pacman -Syu --noconfirm --needed \
+            ca-certificates curl git rust pkgconf gettext \
+            file patchelf desktop-file-utils librsvg ffmpeg \
             adwaita-icon-theme hicolor-icon-theme gtk-update-icon-cache \
-            libgtk-4-dev libadwaita-1-dev libmpv-dev \
-            libgtk-4-1 libadwaita-1-0 libmpv2
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --default-toolchain stable --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            gtk4 libadwaita mpv webp-pixbuf-loader
+          pkg-config --modversion gtk4 libadwaita-1 mpv
+          getconf GNU_LIBC_VERSION
 
       - uses: actions/checkout@v6
         with:
@@ -339,8 +333,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: trixie-appimage-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: trixie-appimage-
+          key: arch-appimage-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: arch-appimage-
 
       - name: Compile, stage, and build the AppImage
         run: |
