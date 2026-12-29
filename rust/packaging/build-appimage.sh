@@ -25,6 +25,11 @@ rm -rf "$appdir"
 mkdir -p "$appdir"
 cp -a "$stage/usr" "$appdir/usr"
 
+# The shared FFmpeg libraries used by libmpv do not include the command-line
+# tools yt-dlp needs for merging, metadata and conversion.
+ffmpeg_bin=$(command -v ffmpeg) || { echo "ERROR: ffmpeg is required" >&2; exit 1; }
+ffprobe_bin=$(command -v ffprobe) || { echo "ERROR: ffprobe is required" >&2; exit 1; }
+
 # Fetch linuxdeploy and the GTK plugin (cached in $tools).
 fetch() {
   local url="$1" out="$tools/$2"
@@ -63,6 +68,8 @@ export OUTPUT="BigTube-${version}-x86_64.AppImage"
   --appdir "$appdir" \
   --desktop-file "$appdir/usr/share/applications/${appid}.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/512x512/apps/bigtube.png" \
+  --executable "$ffmpeg_bin" \
+  --executable "$ffprobe_bin" \
   --plugin gtk
 
 # ---------------------------------------------------------------------------
@@ -92,6 +99,11 @@ while IFS= read -r obj; do
   cp -f --no-preserve=mode "$(readlink -f "$src")" "$obj" && restored=$((restored+1))
 done < <(find "$appdir/usr/lib" -type f -name '*.so*')
 echo "  restored $restored objects"
+
+# Keep the original executables after linuxdeploy has collected their
+# dependencies. This also avoids patchelf RELR corruption in the executables.
+install -Dm755 "$ffmpeg_bin" "$appdir/usr/bin/ffmpeg"
+install -Dm755 "$ffprobe_bin" "$appdir/usr/bin/ffprobe"
 
 # Bundle libmpv and its media dependencies explicitly. linuxdeploy follows
 # DT_NEEDED, but its excludelist may skip ffmpeg-family libraries, and a
@@ -187,6 +199,7 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 \
 
 # Runtime env so the pristine (rpath-less) libs resolve.
 cat > "$appdir/apprun-hooks/zz-bigtube-fixup.sh" <<EOF
+export PATH="\$APPDIR/usr/bin:\$PATH"
 export LD_LIBRARY_PATH="\$APPDIR/usr/lib:\$APPDIR/usr/lib/x86_64-linux-gnu\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 # BigTube is a libadwaita app. linuxdeploy's gtk hook forces GTK_THEME=Adwaita:<variant>,
 # which layers the legacy GTK Adwaita CSS on top of libadwaita's own stylesheet and
@@ -200,6 +213,18 @@ EOF
 if ! grep -q zz-bigtube-fixup "$appdir/AppRun"; then
   sed -i 's#\(source "\$this_dir"/apprun-hooks/"linuxdeploy-plugin-gtk.sh"\)#\1\nsource "$this_dir"/apprun-hooks/"zz-bigtube-fixup.sh"#' "$appdir/AppRun"
 fi
+
+if ! grep -q zz-bigtube-fixup "$appdir/AppRun"; then
+  echo "ERROR: AppRun did not include the BigTube runtime hook" >&2
+  exit 1
+fi
+
+# Check the bundled tools with the same library paths used at runtime.
+for tool in ffmpeg ffprobe; do
+  PATH="$appdir/usr/bin:$PATH" \
+  LD_LIBRARY_PATH="$appdir/usr/lib:$appdir/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$appdir/usr/bin/$tool" -version >/dev/null
+done
 
 # Package the fixed AppDir.
 ARCH=x86_64 "$tools/appimagetool" "$appdir" "$OUTPUT"

@@ -316,7 +316,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential pkg-config gettext \
-            file patchelf desktop-file-utils librsvg2-common librsvg2-bin \
+            file patchelf desktop-file-utils librsvg2-common librsvg2-bin ffmpeg \
             adwaita-icon-theme hicolor-icon-theme gtk-update-icon-cache \
             libgtk-4-dev libadwaita-1-dev libmpv-dev \
             libgtk-4-1 libadwaita-1-0 libmpv2
