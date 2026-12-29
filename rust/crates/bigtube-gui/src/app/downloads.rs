@@ -438,37 +438,6 @@ fn quality_for_item(quality: VideoQuality, audio_only: bool) -> VideoQuality {
     }
 }
 
-#[cfg(test)]
-mod preferred_quality_tests {
-    use super::*;
-
-    #[test]
-    fn ask_and_invalid_values_keep_the_dialog() {
-        assert_eq!(fixed_quality("ask"), None);
-        assert_eq!(fixed_quality("invalid"), None);
-    }
-
-    #[test]
-    fn fixed_quality_uses_the_saved_selector() {
-        let quality = fixed_quality(VideoQuality::P720.as_value()).unwrap();
-        assert_eq!(quality, VideoQuality::P720);
-        assert_eq!(quality_ext(quality), "mp4");
-        assert_eq!(quality_for_item(quality, false), quality);
-    }
-
-    #[test]
-    fn audio_only_items_use_an_audio_format() {
-        assert_eq!(
-            quality_for_item(VideoQuality::P720, true),
-            VideoQuality::AudioM4a
-        );
-        assert_eq!(
-            quality_for_item(VideoQuality::AudioOpus, true),
-            VideoQuality::AudioOpus
-        );
-    }
-}
-
 /// Batch-download every item with a SINGLE quality dialog (instead of one
 /// per-item format dialog). The chosen quality's yt-dlp selector is applied to
 /// all items.
@@ -503,7 +472,7 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
                 let quality = quality_for_item(q, !o.is_video());
                 let sel = quality.as_value();
                 let ext = quality_ext(quality);
-                std::path::Path::new(&output_path(&o.title(), &sel, ext, subfolder.as_deref()))
+                std::path::Path::new(&output_path(&o.title(), sel, ext, subfolder.as_deref()))
                     .exists()
             })
             .count();
@@ -523,18 +492,18 @@ pub(crate) fn download_all(state: &Rc<AppState>, items: Vec<VideoObject>) {
                     let quality = quality_for_item(q, !o.is_video());
                     let sel = quality.as_value();
                     let ext = quality_ext(quality);
-                    let natural = output_path(&o.title(), &sel, ext, subfolder.as_deref());
+                    let natural = output_path(&o.title(), sel, ext, subfolder.as_deref());
                     let collides =
                         std::path::Path::new(&natural).exists() || taken.contains(&natural);
                     let (title, force) = match (collides, overwrite) {
                         (true, true) => (o.title(), true),
                         (true, false) => (
-                            unique_title(&o.title(), &sel, ext, subfolder.as_deref(), &taken),
+                            unique_title(&o.title(), sel, ext, subfolder.as_deref(), &taken),
                             false,
                         ),
                         (false, _) => (o.title(), false),
                     };
-                    taken.insert(output_path(&title, &sel, ext, subfolder.as_deref()));
+                    taken.insert(output_path(&title, sel, ext, subfolder.as_deref()));
                     let req = DownloadRequest {
                         url: o.url(),
                         title,
@@ -1905,4 +1874,35 @@ pub(crate) fn load_download_history(state: &Rc<AppState>) {
         state.download_rows.borrow_mut().insert(next_key(), row);
     }
     state.update_downloads_empty();
+}
+
+#[cfg(test)]
+mod preferred_quality_tests {
+    use super::*;
+
+    #[test]
+    fn ask_and_invalid_values_keep_the_dialog() {
+        assert_eq!(fixed_quality("ask"), None);
+        assert_eq!(fixed_quality("invalid"), None);
+    }
+
+    #[test]
+    fn fixed_quality_uses_the_saved_selector() {
+        let quality = fixed_quality(VideoQuality::P720.as_value()).unwrap();
+        assert_eq!(quality, VideoQuality::P720);
+        assert_eq!(quality_ext(quality), "mp4");
+        assert_eq!(quality_for_item(quality, false), quality);
+    }
+
+    #[test]
+    fn audio_only_items_use_an_audio_format() {
+        assert_eq!(
+            quality_for_item(VideoQuality::P720, true),
+            VideoQuality::AudioM4a
+        );
+        assert_eq!(
+            quality_for_item(VideoQuality::AudioOpus, true),
+            VideoQuality::AudioOpus
+        );
+    }
 }
